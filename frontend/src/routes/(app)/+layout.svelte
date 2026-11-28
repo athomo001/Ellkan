@@ -27,6 +27,8 @@
 	import { escucharAvisosEnWeb } from '#lib/sync/avisosWeb';
 	import { progresoSync } from '#lib/sync/motor';
 	import { vigilarEstados } from '#lib/tauri/vigilancia';
+	import { vigilarSinConexion } from '#lib/sync/sinConexion';
+	import { vigilarMiembrosPendientes } from '#lib/sync/miembrosPendientes';
 	import BarraProgreso from '#lib/components/BarraProgreso.svelte';
 	import { avatarCambiado } from '#lib/sync/avatar';
 	import { cuentaRevocada } from '#lib/sync/revocacion';
@@ -59,6 +61,10 @@
 
 	// Escritorio: cambios de estado (sesión, bloqueo, servidor) al `Ellkan.log`.
 	vigilarEstados();
+	// spec/15 §7 (#56): TTL sin conexión de la organización.
+	vigilarSinConexion();
+	// spec/15 §6.2 (#54): sobres de miembros que entraron por el directorio.
+	vigilarMiembrosPendientes();
 
 	let verificando = $state(true);
 

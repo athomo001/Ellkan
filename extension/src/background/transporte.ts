@@ -33,6 +33,8 @@ interface Pendiente {
 
 interface RespuestaCanal {
 	ok?: boolean;
+	/** F-56 fase 2 (#63): respuesta de un pedido `boveda`. */
+	resultado?: unknown;
 	status?: number;
 	headers?: Record<string, string>;
 	cuerpo_b64?: string;
@@ -111,6 +113,18 @@ export async function appEscritorioDisponible(): Promise<boolean> {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * F-56 fase 2 (#63): cliente delgado. Le pregunta a la app de escritorio
+ * (que tiene la bóveda abierta) en vez de descifrar acá: `estado`, `listar`
+ * (sin secretos), `secreto` y `abrir_app`. La app contesta `bloqueada` si
+ * está bloqueada, y nunca manda un secreto en ese estado.
+ */
+export async function pedirBoveda<T>(op: 'estado' | 'listar' | 'secreto' | 'abrir_app', args?: Record<string, unknown>): Promise<T> {
+	const r = await enviar({ tipo: 'boveda', op, args: args ?? null });
+	if (r.error) throw new Error(mensajeDeError(r.error));
+	return r.resultado as T;
 }
 
 /** `fetch` que entiende `URL_APP_ESCRITORIO`. */

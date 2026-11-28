@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update group_external_links set last_seen_at = now()\n                where source = $1 and external_id = $2\n                  and exists (select 1 from groups g where g.id = group_id and g.deleted_at is null)\n            returning group_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "group_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "group_external_links",
+            "name": "group_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ea158e1fee64f2c9937c446b3a97e287e1a1a40bf5bfbee16ab9709d4efd2034"
+}

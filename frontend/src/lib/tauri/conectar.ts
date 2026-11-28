@@ -42,7 +42,46 @@ export interface ParametrosConexion {
 
 export async function conectar(params: ParametrosConexion): Promise<void> {
 	const { invoke } = await import('@tauri-apps/api/core');
-	await invoke<void>('conectar_recurso', params);
+	// Linux: la terminal que eligió el usuario (en Windows se ignora).
+	await invoke<void>('conectar_recurso', { terminal: terminalElegida(), ...params });
+}
+
+/** Linux: una terminal instalada que «Conectar» sabe usar. */
+export interface TerminalInstalada {
+	id: string;
+	nombre: string;
+	ruta: string;
+}
+
+/** Linux: las terminales instaladas (cada una con su sintaxis en
+ * `src-tauri/src/linux.rs`). Vacía en Windows y en la web. */
+export async function terminalesInstaladas(): Promise<TerminalInstalada[]> {
+	try {
+		const { invoke } = await import('@tauri-apps/api/core');
+		return await invoke<TerminalInstalada[]>('terminales_instaladas');
+	} catch {
+		return [];
+	}
+}
+
+const CLAVE_TERMINAL = 'terminalConectar';
+
+/** Linux: la terminal elegida para «Conectar» (`null` = la primera instalada). */
+export function terminalElegida(): string | null {
+	try {
+		return localStorage.getItem(CLAVE_TERMINAL);
+	} catch {
+		return null;
+	}
+}
+
+export function guardarTerminalElegida(id: string | null): void {
+	try {
+		if (id) localStorage.setItem(CLAVE_TERMINAL, id);
+		else localStorage.removeItem(CLAVE_TERMINAL);
+	} catch {
+		/* sin almacenamiento: se usa la primera instalada */
+	}
 }
 
 /** Pendiente #78: sin Windows Terminal, «Conectar» cae a una consola de

@@ -43,3 +43,16 @@ pub struct EnvelopeParaMiembroNuevo {
     pub secret_ciphertext: Vec<u8>,
     pub secret_nonce: Vec<u8>,
 }
+
+/// spec/15 §6.2 (#54): un miembro que entró por el directorio a un grupo
+/// que ya comparte recursos y espera que un manager le complete los sobres.
+#[derive(Debug, Clone)]
+pub struct MiembroPendiente {
+    pub group_id: Uuid,
+    pub group_name: String,
+    pub user_id: Uuid,
+    pub email: String,
+    pub public_key_x25519: Vec<u8>,
+    /// Recursos del grupo para los que todavía no tiene sobre.
+    pub resource_ids: Vec<Uuid>,
+}

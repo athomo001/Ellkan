@@ -82,7 +82,7 @@
 		agregandoMiembro = true;
 		try {
 			const wasm = await cargarCrypto();
-			const privadaClave = wasm.abrir_sellado($clavesDesbloqueadas.x25519Private, base64ABytes(clave.own_sealed_private_key_b64));
+			const privadaClave = await $clavesDesbloqueadas.llavero.abrirSellado(base64ABytes(clave.own_sealed_private_key_b64));
 			const destinatario = await api.get<{ user_id: string; public_key_x25519_b64: string }>(
 				`/users/${encodeURIComponent(emailMiembroNuevo)}/public-key`
 			);

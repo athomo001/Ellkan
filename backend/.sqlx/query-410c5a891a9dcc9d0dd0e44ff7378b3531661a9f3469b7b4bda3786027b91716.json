@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            select ldap_url, bind_dn, require_starttls, base_dn, user_filter,\n                   attribute_mapping, last_sync_at,\n                   user_object_class, sync_groups, group_membership_attribute,\n                   directory_unreachable_policy, grace_seconds, session_revalidate_seconds,\n                   auto_sync_enabled, poll_interval_seconds, max_deactivations_per_run, last_auto_sync_error\n            from directory_sync_config where organization_id = 1\n            ",
+  "query": "\n            select ldap_url, bind_dn, require_starttls, base_dn, user_filter,\n                   attribute_mapping, last_sync_at,\n                   user_object_class, sync_groups, group_membership_attribute,\n                   directory_unreachable_policy, grace_seconds, session_revalidate_seconds,\n                   auto_sync_enabled, poll_interval_seconds, max_deactivations_per_run, last_auto_sync_error,\n                   group_sources\n            from directory_sync_config where organization_id = 1\n            ",
   "describe": {
     "columns": [
       {
@@ -189,6 +189,17 @@
             "name": "last_auto_sync_error"
           }
         }
+      },
+      {
+        "ordinal": 17,
+        "name": "group_sources",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "directory_sync_config",
+            "name": "group_sources"
+          }
+        }
       }
     ],
     "parameters": {
@@ -211,8 +222,9 @@
       false,
       false,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "c2d8fc28c55e1baff3368a1bc533a3caa3f40180a46b9e4e973eb94535ae78c6"
+  "hash": "410c5a891a9dcc9d0dd0e44ff7378b3531661a9f3469b7b4bda3786027b91716"
 }

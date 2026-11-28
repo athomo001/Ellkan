@@ -286,6 +286,16 @@ export interface DirectorySyncConfig {
 	/** `null` = automático (10 %, mínimo 5). */
 	max_deactivations_per_run: number | null;
 	last_auto_sync_error: string | null;
+	/** spec/15 §6 (#54). */
+	group_sources: FuenteGrupos[];
+}
+/** spec/15 §6.1 (#54): una fuente de grupos del directorio. */
+export interface FuenteGrupos {
+	kind: 'member_of' | 'attribute' | 'ou';
+	attribute?: string | null;
+	prefix?: string | null;
+	allow: string[];
+	deny: string[];
 }
 export interface DirectorySyncConfigUpdate {
 	ldap_url?: string;
@@ -305,6 +315,7 @@ export interface DirectorySyncConfigUpdate {
 	poll_interval_seconds?: number;
 	/** `0` = automático. */
 	max_deactivations_per_run?: number;
+	group_sources?: FuenteGrupos[];
 }
 export interface CambioGrupoUsuario {
 	external_id: string;

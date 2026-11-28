@@ -663,6 +663,8 @@
 	let password = $state('');
 	let notas = $state('');
 	let totpSecretBase32 = $state('');
+	// F-55 (#65): clave privada OpenSSH del recurso `ssh` (agente SSH de la app).
+	let sshClaveNueva = $state('');
 	/** Estrategia de matching URI↔recurso para autofill (spec 06 §4.2) — sólo
 	 * tiene sentido para `login-password`; los demás tipos no autocompletan
 	 * en una página web. */
@@ -703,6 +705,7 @@
 					password,
 					notas,
 					totpSecretBase32: totpSecretBase32 || undefined,
+					sshPrivateKey: sshClaveNueva || undefined,
 					matching: tipoNuevo === 'login-password' ? matchingNuevo : undefined,
 					keyId: keyIdNuevo,
 					tokenSecret: tokenSecretNuevo,
@@ -714,7 +717,7 @@
 			);
 			tipoNuevo = 'login-password';
 			matchingNuevo = 'host';
-			nombre = usuario = uri = hostNuevo = puertoNuevo = password = notas = totpSecretBase32 = '';
+			nombre = usuario = uri = hostNuevo = puertoNuevo = password = notas = totpSecretBase32 = sshClaveNueva = '';
 			keyIdNuevo = tokenSecretNuevo = scopesNuevo = expiraNuevo = '';
 			mostrarCrear = false;
 			await cargar();
@@ -915,6 +918,7 @@
 	let editPassword = $state('');
 	let editNotas = $state('');
 	let editTotp = $state('');
+	let editSshClave = $state('');
 	let editMatching = $state<EstrategiaMatch>('host');
 	let editKeyId = $state('');
 	let editTokenSecret = $state('');
@@ -937,6 +941,7 @@
 			editPassword = secreto.password;
 			editNotas = secreto.notes;
 			editTotp = secreto.totpSecret ?? '';
+			editSshClave = secreto.sshPrivateKey ?? '';
 			editMatching = seleccionado.matching;
 			editKeyId = seleccionado.keyId;
 			editTokenSecret = secreto.tokenSecret ?? '';
@@ -964,6 +969,7 @@
 					password: editPassword,
 					notas: editNotas,
 					totpSecretBase32: editTotp || undefined,
+					sshPrivateKey: editSshClave || undefined,
 					matching: editMatching,
 					keyId: editKeyId,
 					tokenSecret: editTokenSecret,
@@ -981,7 +987,8 @@
 					password: editPassword,
 					notes: editNotas,
 					totpSecret: editTotp || undefined,
-					tokenSecret: editTokenSecret || undefined
+					tokenSecret: editTokenSecret || undefined,
+					sshPrivateKey: editSshClave || undefined
 				};
 			}
 			panelModo = 'detalle';
@@ -2216,7 +2223,11 @@
 									<Button type="button" variant="ghost" onclick={generarParaEdicion}>{$t.vault.generarPassword}</Button>
 								</div>
 								<TextField label={$t.vault.notas} bind:value={editNotas} />
-								<TextField label={$t.vault.totpOpcional} bind:value={editTotp} />
+								{#if seleccionado?.resourceTypeSlug === 'ssh'}
+									{@render campoClaveSsh(() => editSshClave, (v) => (editSshClave = v))}
+								{:else}
+									<TextField label={$t.vault.totpOpcional} bind:value={editTotp} />
+								{/if}
 								{/if}
 								{#if seleccionado?.resourceTypeSlug.startsWith('login-password')}
 									<label class="campo-tipo">
@@ -2583,6 +2594,23 @@
 	<TextField label={$t.vault.apiToken.vence} type="date" value={c.expira()} oninput={(e) => c.setExpira(e.currentTarget.value)} />
 {/snippet}
 
+{#snippet campoClaveSsh(valor: () => string, cambiar: (v: string) => void)}
+	<!-- F-55 (#65): clave privada OpenSSH para el agente SSH de la app de escritorio. -->
+	<label class="campo-tipo">
+		{$t.vault.claveSsh}
+		<textarea
+			class="campo-token"
+			rows="4"
+			spellcheck="false"
+			autocomplete="off"
+			placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+			value={valor()}
+			oninput={(e) => cambiar(e.currentTarget.value)}
+		></textarea>
+		<span class="campo-hint">{$t.vault.claveSshHint}</span>
+	</label>
+{/snippet}
+
 {#snippet formularioCrear()}
 	<form onsubmit={crear} class="crear">
 		<label class="campo-tipo">
@@ -2632,10 +2660,13 @@
 			</div>
 		{/if}
 		<div class="con-generar">
-			<TextField label={$t.vault.password} type="password" bind:value={password} required />
+			<TextField label={$t.vault.password} type="password" bind:value={password} required={tipoNuevo !== 'ssh'} />
 			<Button type="button" variant="ghost" onclick={generar}>{$t.vault.generarPassword}</Button>
 		</div>
 		<TextField label={$t.vault.notas} bind:value={notas} />
+		{#if tipoNuevo === 'ssh'}
+			{@render campoClaveSsh(() => sshClaveNueva, (v) => (sshClaveNueva = v))}
+		{/if}
 		{#if tipoNuevo === 'login-password'}
 			<TextField label={$t.vault.totpOpcional} bind:value={totpSecretBase32} />
 			<label class="campo-tipo">

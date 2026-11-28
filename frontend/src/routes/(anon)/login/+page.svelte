@@ -153,7 +153,7 @@
 		sesion.set({ sessionId: sessionId ?? null, userId: userId ?? null, email });
 		// QA-03: una cuenta sellada con el esquema anterior se re-sella ahora
 		// que la sesión es completa (en segundo plano; si falla, en el próximo login).
-		void aplicarMejoraKdfPendiente(get(clavesDesbloqueadas)?.ed25519Private);
+		void aplicarMejoraKdfPendiente(get(clavesDesbloqueadas)?.llavero);
 		// #49: si se entró por nombre de usuario, el servidor recién da el
 		// correo real ahora (con sesión): es el que queda en la sesión.
 		try {

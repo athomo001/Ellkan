@@ -22,6 +22,7 @@
 
 import { bytesABase64, base64ABytes } from './b64';
 import { cargarCrypto } from './wasm';
+import type { Llavero } from './llavero';
 import {
 	abrirClavePrivadaEnWorker,
 	derivarDesbloqueoEnWorker,
@@ -237,23 +238,27 @@ export interface PruebaDePosesion {
 export async function pruebaDePosesion(
 	post: Post,
 	email: string,
-	ed25519Private: Uint8Array,
+	/** La Ed25519 cruda (recién abierta del blob) o el llavero de la sesión (#64). */
+	firmante: Uint8Array | Llavero,
 	blob: BlobClaveNueva
 ): Promise<PruebaDePosesion> {
 	const wasm = await cargarCrypto();
 	const desafio = await post<{ nonce_b64: string }>('/auth/challenge', { email });
 	const { m_cost_kib, t_cost, p_cost } = blob.kdfParams;
-	const firma = wasm.firmar_reemplazo_clave_privada(
-		ed25519Private,
-		base64ABytes(desafio.nonce_b64),
-		base64ABytes(blob.blobB64),
-		base64ABytes(blob.nonceB64),
-		base64ABytes(blob.saltB64),
-		m_cost_kib,
-		t_cost,
-		p_cost,
-		base64ABytes(blob.authKeyB64)
-	);
+	const args = {
+		challenge: base64ABytes(desafio.nonce_b64),
+		blob: base64ABytes(blob.blobB64),
+		nonce: base64ABytes(blob.nonceB64),
+		salt: base64ABytes(blob.saltB64),
+		mCostKib: m_cost_kib,
+		tCost: t_cost,
+		pCost: p_cost,
+		authKey: base64ABytes(blob.authKeyB64)
+	};
+	const firma =
+		firmante instanceof Uint8Array
+			? wasm.firmar_reemplazo_clave_privada(firmante, args.challenge, args.blob, args.nonce, args.salt, m_cost_kib, t_cost, p_cost, args.authKey)
+			: await firmante.firmarReemplazo(args);
 	return { challenge_nonce_b64: desafio.nonce_b64, signature_b64: bytesABase64(firma) };
 }
 
@@ -305,7 +310,7 @@ function sonParametrosActuales(p: ParametrosKdf): boolean {
 	return p.m_cost_kib === 65536 && p.t_cost === 3 && p.p_cost === 1;
 }
 
-export async function aplicarMejoraKdf(post: Post, mejora: MejoraKdfPendiente, ed25519Private: Uint8Array): Promise<void> {
-	const prueba = await pruebaDePosesion(post, mejora.email, ed25519Private, mejora.blob);
+export async function aplicarMejoraKdf(post: Post, mejora: MejoraKdfPendiente, firmante: Uint8Array | Llavero): Promise<void> {
+	const prueba = await pruebaDePosesion(post, mejora.email, firmante, mejora.blob);
 	await post(mejora.ruta, { ...camposDelBlob(mejora.blob), ...prueba });
 }

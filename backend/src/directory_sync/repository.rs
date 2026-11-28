@@ -46,6 +46,9 @@ pub trait DirectorySyncConfigRepository {
 
     async fn anotar_error_automatico(&self, error: Option<&str>) -> Result<(), RepoError>;
 
+    /// #54: fuentes de grupos (JSON de `Vec<FuenteGrupos>`).
+    async fn actualizar_fuentes_grupos(&self, fuentes: &Value) -> Result<(), RepoError>;
+
     /// Uso interno del propio `DirectorySyncService` para conectarse — nunca
     /// expuesto en la respuesta de `GET /admin/directory-sync/config`.
     async fn obtener_credencial_bind(&self) -> Result<Option<(Vec<u8>, Vec<u8>)>, RepoError>;
@@ -64,7 +67,8 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
                    attribute_mapping, last_sync_at,
                    user_object_class, sync_groups, group_membership_attribute,
                    directory_unreachable_policy, grace_seconds, session_revalidate_seconds,
-                   auto_sync_enabled, poll_interval_seconds, max_deactivations_per_run, last_auto_sync_error
+                   auto_sync_enabled, poll_interval_seconds, max_deactivations_per_run, last_auto_sync_error,
+                   group_sources
             from directory_sync_config where organization_id = 1
             "#,
         )
@@ -92,6 +96,7 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
             poll_interval_seconds: fila.poll_interval_seconds,
             max_deactivations_per_run: fila.max_deactivations_per_run,
             last_auto_sync_error: fila.last_auto_sync_error,
+            group_sources: serde_json::from_value(fila.group_sources).unwrap_or_default(),
         })
     }
 
@@ -197,6 +202,13 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
         .fetch_optional(&self.pool)
         .await?;
         Ok(fila.is_some())
+    }
+
+    async fn actualizar_fuentes_grupos(&self, fuentes: &Value) -> Result<(), RepoError> {
+        sqlx::query!(r#"update directory_sync_config set group_sources = $1 where organization_id = 1"#, fuentes)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     async fn anotar_error_automatico(&self, error: Option<&str>) -> Result<(), RepoError> {

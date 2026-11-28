@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into secret_envelopes (resource_id, user_id, sealed_dek, secret_ciphertext, secret_nonce)\n                   values ($1, $2, $3, $4, $5) on conflict (resource_id, user_id) do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "41bfffe535b4cf4e5520853fa845ee0a88846cbba5086ee7aa3f2a3281475de1"
+}

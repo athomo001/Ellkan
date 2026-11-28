@@ -10,7 +10,15 @@
 	import { t } from '#lib/i18n';
 	import { puertoActual, puertoConfigurado, configurarPuertoFijo, infoApp, type InfoApp } from '#lib/tauri/puerto';
 	import { alCerrarConfigurado, configurarAlCerrar, type AlCerrar } from '#lib/tauri/ventana';
-	import { conexionesEnPestanas, guardarConexionesEnPestanas, hayWindowsTerminal } from '#lib/tauri/conectar';
+	import {
+		conexionesEnPestanas,
+		guardarConexionesEnPestanas,
+		hayWindowsTerminal,
+		terminalesInstaladas,
+		terminalElegida,
+		guardarTerminalElegida,
+		type TerminalInstalada
+	} from '#lib/tauri/conectar';
 	import {
 		estadoSistema,
 		configurarAutostart,
@@ -30,6 +38,46 @@
 	let sinWindowsTerminal = $state(false);
 	$effect(() => {
 		hayWindowsTerminal().then((hay) => (sinWindowsTerminal = !hay));
+	});
+	// Linux: elegir la terminal de «Conectar» entre las instaladas.
+	let terminales = $state<TerminalInstalada[]>([]);
+	let terminal = $state(terminalElegida() ?? '');
+	$effect(() => {
+		terminalesInstaladas().then((t) => (terminales = t));
+	});
+	// #67: qué ofrece este escritorio (Linux: depende de cuál).
+	interface Capacidades {
+		sesion: string;
+		escritorio: string;
+		bandeja: boolean;
+		atajo_global: boolean;
+		llavero: boolean;
+		terminal: string | null;
+		tema_oscuro: boolean | null;
+	}
+	let capacidades = $state<Capacidades | null>(null);
+	// F-55 (#65): integración con la terminal (agente SSH, CLI, git).
+	interface EstadoTerminal {
+		habilitada: boolean;
+		rutas: { agente_ssh: string | null; cli: string | null };
+	}
+	let terminalInt = $state<EstadoTerminal | null>(null);
+	$effect(() => {
+		import('@tauri-apps/api/core')
+			.then(({ invoke }) => invoke<EstadoTerminal>('estado_terminal'))
+			.then((e) => (terminalInt = e))
+			.catch(() => {});
+	});
+	async function cambiarTerminal(habilitada: boolean) {
+		const { invoke } = await import('@tauri-apps/api/core');
+		terminalInt = await invoke<EstadoTerminal>('configurar_terminal', { habilitada });
+	}
+	const esWindows = typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows');
+	$effect(() => {
+		import('@tauri-apps/api/core')
+			.then(({ invoke }) => invoke<Capacidades>('capacidades_escritorio'))
+			.then((c) => (capacidades = c))
+			.catch(() => {});
 	});
 	let errorCierre = $state<string | undefined>();
 
@@ -316,7 +364,62 @@
 	{#if sinWindowsTerminal}
 		<p class="hint" role="note">{$t.settingsDesktop.sinWindowsTerminal}</p>
 	{/if}
+	{#if terminales.length > 0}
+		<div class="field">
+			<label for="terminal-conectar">{$t.settingsDesktop.terminalConectar}</label>
+			<select id="terminal-conectar" bind:value={terminal} onchange={() => guardarTerminalElegida(terminal || null)}>
+				<option value="">{$t.settingsDesktop.terminalAutomatica}</option>
+				{#each terminales as term (term.id)}
+					<option value={term.id}>{term.nombre}</option>
+				{/each}
+			</select>
+		</div>
+		<p class="hint">{$t.settingsDesktop.terminalHint}</p>
+	{/if}
 </Card>
+
+{#if terminalInt}
+	<Card>
+		<h2>{$t.settingsDesktop.terminalIntTitulo}</h2>
+		<p class="hint">{$t.settingsDesktop.terminalIntHint}</p>
+		<label class="check">
+			<input
+				type="checkbox"
+				checked={terminalInt.habilitada}
+				onchange={(e) => cambiarTerminal(e.currentTarget.checked)}
+			/>
+			{$t.settingsDesktop.terminalIntActivar}
+		</label>
+		{#if terminalInt.habilitada}
+			{#if terminalInt.rutas.agente_ssh}
+				<p class="hint">{$t.settingsDesktop.terminalIntSsh}</p>
+				<pre class="config">{esWindows
+						? `Host *
+    IdentityAgent ${terminalInt.rutas.agente_ssh}`
+						: `export SSH_AUTH_SOCK=${terminalInt.rutas.agente_ssh}`}</pre>
+			{/if}
+			<p class="hint">{$t.settingsDesktop.terminalIntGit}</p>
+			<pre class="config">git config --global credential.helper "ellkan-cli git-credential"</pre>
+			<p class="hint">{$t.settingsDesktop.terminalIntRun}</p>
+			<pre class="config">ellkan-cli run --env DB_PASS=MiBase -- ./deploy.sh
+eval "$(ellkan-cli env MiBase --prefijo DB)"</pre>
+		{/if}
+	</Card>
+{/if}
+
+{#if capacidades && capacidades.sesion !== 'windows'}
+	<Card>
+		<h2>{$t.settingsDesktop.capacidadesTitulo}</h2>
+		<p class="hint">{capacidades.escritorio || '—'} · {capacidades.sesion}</p>
+		<ul class="capacidades">
+			<li>{capacidades.bandeja ? '✓' : '✗'} {$t.settingsDesktop.capBandeja}</li>
+			<li>{capacidades.atajo_global ? '✓' : '✗'} {$t.settingsDesktop.capAtajo}</li>
+			<li>{capacidades.llavero ? '✓' : '✗'} {$t.settingsDesktop.capLlavero}</li>
+			<li>{capacidades.terminal ? '✓' : '✗'} {$t.settingsDesktop.capTerminal}{capacidades.terminal ? ` (${capacidades.terminal})` : ''}</li>
+		</ul>
+		<p class="hint">{$t.settingsDesktop.capacidadesHint}</p>
+	</Card>
+{/if}
 
 <Card>
 	<h2>{$t.settingsDesktop.sistemaTitulo}</h2>
@@ -516,6 +619,23 @@
 </div>
 
 <style>
+	.config {
+		background: var(--bg-raised);
+		border: 1px solid var(--border-color);
+		border-radius: var(--radius-sm);
+		padding: var(--space-2) var(--space-3);
+		font-size: var(--text-sm);
+		white-space: pre-wrap;
+		user-select: all;
+	}
+	.capacidades {
+		list-style: none;
+		padding: 0;
+		margin: 0 0 var(--space-2) 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
 	.pila {
 		display: flex;
 		flex-direction: column;

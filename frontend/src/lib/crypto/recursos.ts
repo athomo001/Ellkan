@@ -118,6 +118,9 @@ export interface SecretoJson {
 	/** F-58 (`api-token`): el token en sí y, si es un par, su secreto. */
 	token?: string;
 	token_secret?: string;
+	/** F-55 (#65): clave privada OpenSSH (Ed25519/ECDSA) del recurso `ssh`,
+	 * para el agente SSH de la app de escritorio. Va cifrada como el resto. */
+	ssh_private_key?: string;
 	recovery_codes?: string[];
 	campos_extra?: Record<string, string>;
 }
@@ -158,6 +161,7 @@ export interface SecretoAbierto {
 	notes: string;
 	totpSecret?: string;
 	tokenSecret?: string;
+	sshPrivateKey?: string;
 }
 
 export function secretoDesdeJson(json: SecretoJson): SecretoAbierto {
@@ -165,7 +169,8 @@ export function secretoDesdeJson(json: SecretoJson): SecretoAbierto {
 		password: json.password ?? json.token ?? '',
 		notes: json.notes ?? '',
 		totpSecret: json.totp_secret,
-		tokenSecret: json.token_secret
+		tokenSecret: json.token_secret,
+		sshPrivateKey: json.ssh_private_key
 	};
 }
 
@@ -216,7 +221,7 @@ async function cargarClavesMetadataCompartidas(claves: ClavesDesbloqueadas): Pro
 		// Una clave que no abre deja sin nombre sólo a sus recursos, no a
 		// todo el vault (se omiten más abajo por `!clave`).
 		try {
-			mapa.set(clave.id, wasm.abrir_sellado(claves.x25519Private, base64ABytes(clave.own_sealed_private_key_b64)));
+			mapa.set(clave.id, await claves.llavero.abrirSellado(base64ABytes(clave.own_sealed_private_key_b64)));
 		} catch (err) {
 			console.error(`[vault] no se pudo abrir la metadata key ${clave.id}`, err);
 		}
@@ -303,7 +308,7 @@ export async function listarRecursos(claves: ClavesDesbloqueadas, alAvanzar?: (a
 			// Un sobre que no abre con esta clave (sellado para otra, dato
 			// corrupto) se omite: antes tiraba y dejaba la lista entera vacía.
 			try {
-				dekPropia = wasm.abrir_sellado(claves.x25519Private, base64ABytes(sealedDekB64));
+				dekPropia = await claves.llavero.abrirSellado(base64ABytes(sealedDekB64));
 			} catch (err) {
 				console.error(`[vault] no se pudo abrir el sobre del recurso ${r.id}`, err);
 				continue;
@@ -495,7 +500,7 @@ export async function verSecreto(
 		}
 
 		secreto = await secretoCompletoDesdeRemoto(recurso.id, claves);
-		const dekRemota = wasm.abrir_sellado(claves.x25519Private, base64ABytes(secreto.sealed_dek_b64));
+		const dekRemota = await claves.llavero.abrirSellado(base64ABytes(secreto.sealed_dek_b64));
 		const aadRemota = aadDeRecurso(recurso.id, recurso.createdBy);
 		const bytesRemotos = wasm.descifrar_aead(
 			dekRemota,
@@ -518,7 +523,7 @@ export async function verSecreto(
 	// cuando se cargó la lista): si la clave se editó después en otro
 	// dispositivo, cada edición trae DEK nueva y la vieja ya no abre el secreto
 	// («No se pudo abrir el secreto», bug 2026-10-18).
-	const dek = wasm.abrir_sellado(claves.x25519Private, base64ABytes(secreto.sealed_dek_b64));
+	const dek = await claves.llavero.abrirSellado(base64ABytes(secreto.sealed_dek_b64));
 	const aad = aadDeRecurso(recurso.id, recurso.createdBy);
 	const bytes = wasm.descifrar_aead(
 		dek,
@@ -574,6 +579,8 @@ export interface NuevoRecurso {
 	scopes?: string;
 	expiresAt?: string;
 	tokenSecret?: string;
+	/** F-55 (#65): clave privada OpenSSH (tipo `ssh`). */
+	sshPrivateKey?: string;
 }
 
 /** Arma metadata y secreto en claro según el tipo. `api-token` guarda el
@@ -584,6 +591,7 @@ function construirContenido(tipo: string, datos: NuevoRecurso): { metadata: Meta
 	if (tipo !== 'api-token') {
 		const secreto: SecretoJson = { password: datos.password, notes: datos.notas };
 		if (datos.totpSecretBase32) secreto.totp_secret = datos.totpSecretBase32;
+		if (tipo === 'ssh' && datos.sshPrivateKey?.trim()) secreto.ssh_private_key = datos.sshPrivateKey.trim() + String.fromCharCode(10);
 		return { metadata, secreto };
 	}
 	if (datos.keyId) metadata.key_id = datos.keyId;
@@ -793,7 +801,7 @@ export async function resellarSecretoParaGrupo(
 	const aad = aadDeRecurso(resourceId, recurso.created_by);
 
 	const secreto = await api.get<SecretoCrudo>(`/resources/${resourceId}/secret`);
-	const dek = wasm.abrir_sellado(claves.x25519Private, base64ABytes(secreto.sealed_dek_b64));
+	const dek = await claves.llavero.abrirSellado(base64ABytes(secreto.sealed_dek_b64));
 	const bytes = wasm.descifrar_aead(
 		dek,
 		base64ABytes(secreto.secret_nonce_b64),
@@ -896,7 +904,7 @@ export async function compartirRecursoConDestinatario(
 	// cuando se cargó la lista): si la clave se editó después en otro
 	// dispositivo, cada edición trae DEK nueva y la vieja ya no abre el secreto
 	// («No se pudo abrir el secreto», bug 2026-10-18).
-	const dek = wasm.abrir_sellado(claves.x25519Private, base64ABytes(secreto.sealed_dek_b64));
+	const dek = await claves.llavero.abrirSellado(base64ABytes(secreto.sealed_dek_b64));
 	const aad = aadDeRecurso(recurso.id, recurso.createdBy);
 	const bytes = wasm.descifrar_aead(
 		dek,

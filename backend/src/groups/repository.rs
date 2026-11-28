@@ -42,6 +42,26 @@ pub trait GroupRepository {
     /// — sólo se marca `true` en la creación real, nunca se le pisa el flag
     /// a un grupo que ya existía por otra vía.
     async fn buscar_o_crear_raiz_gestionado(&self, name: &str) -> Result<Uuid, RepoError>;
+
+    /// spec/15 §6 (#54): el grupo vinculado a `(fuente, external_id)`; si no
+    /// existe el vínculo, lo crea (o reusa el grupo raíz con ese nombre). Si el
+    /// nombre cambió en el directorio, renombra el mismo grupo (si el nombre
+    /// nuevo ya lo usa otro grupo raíz, deja el anterior).
+    async fn resolver_vinculado(&self, fuente: &str, external_id: &str, nombre: &str) -> Result<Uuid, RepoError>;
+
+    /// #54: alta desde el directorio. Si el grupo ya comparte recursos, el
+    /// miembro queda `pending_envelopes` (el servidor no puede cifrarle las
+    /// claves). Idempotente.
+    async fn agregar_desde_directorio(&self, group_id: Uuid, user_id: Uuid) -> Result<(), RepoError>;
+
+    /// #54: miembros pendientes de los grupos que `actor_id` administra (o
+    /// todos, si es admin de la organización), con lo que hace falta para
+    /// completarlos.
+    async fn pendientes_para(&self, actor_id: Uuid, admin_org: bool) -> Result<Vec<super::models::MiembroPendiente>, RepoError>;
+
+    /// #54: guarda los sobres del miembro y lo pasa a `active`. `false` si no
+    /// estaba pendiente.
+    async fn completar_pendiente(&self, group_id: Uuid, user_id: Uuid, envelopes: &[EnvelopeParaMiembroNuevo]) -> Result<bool, RepoError>;
 }
 
 pub trait GroupMemberRepository {
@@ -268,6 +288,122 @@ impl GroupRepository for PgGroupRepository {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    async fn resolver_vinculado(&self, fuente: &str, external_id: &str, nombre: &str) -> Result<Uuid, RepoError> {
+        let vinculado = sqlx::query_scalar!(
+            r#"update group_external_links set last_seen_at = now()
+                where source = $1 and external_id = $2
+                  and exists (select 1 from groups g where g.id = group_id and g.deleted_at is null)
+            returning group_id"#,
+            fuente,
+            external_id,
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        if let Some(id) = vinculado {
+            // Renombrado en el directorio: el mismo grupo, con su nombre nuevo.
+            let renombre = sqlx::query!(r#"update groups set name = $2 where id = $1 and name <> $2"#, id, nombre)
+                .execute(&self.pool)
+                .await;
+            if let Err(e) = renombre {
+                tracing::warn!(group_id = %id, error = %e, "directory sync: no se pudo renombrar el grupo (¿nombre en uso?)");
+            }
+            return Ok(id);
+        }
+        let id = self.buscar_o_crear_raiz_gestionado(nombre).await?;
+        sqlx::query!(
+            r#"insert into group_external_links (source, external_id, group_id) values ($1, $2, $3)
+               on conflict (source, external_id) do update set group_id = excluded.group_id, last_seen_at = now()"#,
+            fuente,
+            external_id,
+            id,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(id)
+    }
+
+    async fn agregar_desde_directorio(&self, group_id: Uuid, user_id: Uuid) -> Result<(), RepoError> {
+        sqlx::query!(
+            r#"insert into group_members (group_id, user_id, is_admin, status)
+               values ($1, $2, false,
+                 case when exists (select 1 from permissions
+                                    where grantee_type = 'group' and grantee_id = $1 and subject_type = 'resource')
+                      then 'pending_envelopes' else 'active' end)
+               on conflict do nothing"#,
+            group_id,
+            user_id,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn pendientes_para(&self, actor_id: Uuid, admin_org: bool) -> Result<Vec<super::models::MiembroPendiente>, RepoError> {
+        let filas = sqlx::query!(
+            r#"
+            select gm.group_id, g.name as group_name, gm.user_id, u.email, uk.public_key_x25519,
+                   coalesce(array(
+                       select p.subject_id from permissions p
+                        where p.grantee_type = 'group' and p.grantee_id = gm.group_id and p.subject_type = 'resource'
+                          and not exists (select 1 from secret_envelopes se where se.resource_id = p.subject_id and se.user_id = gm.user_id)
+                   ), '{}') as "resource_ids!"
+            from group_members gm
+            join groups g on g.id = gm.group_id and g.deleted_at is null
+            join users u on u.id = gm.user_id and u.active and u.deleted_at is null
+            join user_keys uk on uk.user_id = gm.user_id
+            where gm.status = 'pending_envelopes'
+              and ($2 or exists (select 1 from group_members yo where yo.group_id = gm.group_id and yo.user_id = $1 and yo.is_admin))
+            order by g.name, u.email
+            "#,
+            actor_id,
+            admin_org,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(filas
+            .into_iter()
+            .map(|f| super::models::MiembroPendiente {
+                group_id: f.group_id,
+                group_name: f.group_name,
+                user_id: f.user_id,
+                email: f.email,
+                public_key_x25519: f.public_key_x25519,
+                resource_ids: f.resource_ids,
+            })
+            .collect())
+    }
+
+    async fn completar_pendiente(&self, group_id: Uuid, user_id: Uuid, envelopes: &[EnvelopeParaMiembroNuevo]) -> Result<bool, RepoError> {
+        let mut tx = self.pool.begin().await?;
+        let cambiado = sqlx::query!(
+            r#"update group_members set status = 'active' where group_id = $1 and user_id = $2 and status = 'pending_envelopes'"#,
+            group_id,
+            user_id,
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if !cambiado {
+            return Ok(false);
+        }
+        for envelope in envelopes {
+            sqlx::query!(
+                r#"insert into secret_envelopes (resource_id, user_id, sealed_dek, secret_ciphertext, secret_nonce)
+                   values ($1, $2, $3, $4, $5) on conflict (resource_id, user_id) do nothing"#,
+                envelope.resource_id,
+                user_id,
+                envelope.sealed_dek,
+                envelope.secret_ciphertext,
+                envelope.secret_nonce,
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn buscar_o_crear_raiz_gestionado(&self, name: &str) -> Result<Uuid, RepoError> {

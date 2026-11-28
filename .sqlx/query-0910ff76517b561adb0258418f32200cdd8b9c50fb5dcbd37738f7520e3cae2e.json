@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update group_members set status = 'active' where group_id = $1 and user_id = $2 and status = 'pending_envelopes'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0910ff76517b561adb0258418f32200cdd8b9c50fb5dcbd37738f7520e3cae2e"
+}

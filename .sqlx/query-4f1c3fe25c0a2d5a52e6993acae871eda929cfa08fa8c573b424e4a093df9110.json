@@ -1,0 +1,84 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            select gm.group_id, g.name as group_name, gm.user_id, u.email, uk.public_key_x25519,\n                   coalesce(array(\n                       select p.subject_id from permissions p\n                        where p.grantee_type = 'group' and p.grantee_id = gm.group_id and p.subject_type = 'resource'\n                          and not exists (select 1 from secret_envelopes se where se.resource_id = p.subject_id and se.user_id = gm.user_id)\n                   ), '{}') as \"resource_ids!\"\n            from group_members gm\n            join groups g on g.id = gm.group_id and g.deleted_at is null\n            join users u on u.id = gm.user_id and u.active and u.deleted_at is null\n            join user_keys uk on uk.user_id = gm.user_id\n            where gm.status = 'pending_envelopes'\n              and ($2 or exists (select 1 from group_members yo where yo.group_id = gm.group_id and yo.user_id = $1 and yo.is_admin))\n            order by g.name, u.email\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "group_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "group_members",
+            "name": "group_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "group_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "groups",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "group_members",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "public_key_x25519",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "user_keys",
+            "name": "public_key_x25519"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "resource_ids!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "4f1c3fe25c0a2d5a52e6993acae871eda929cfa08fa8c573b424e4a093df9110"
+}

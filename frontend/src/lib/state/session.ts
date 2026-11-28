@@ -7,10 +7,12 @@
 
 import { declararStore } from './declarative-store';
 import type { ExternalSharePolicy } from '#lib/api/externalShares';
+import type { Llavero } from '#lib/crypto/llavero';
 
+/** #64: las privadas viven en el `llavero` (WASM o proceso nativo), nunca
+ * como bytes en este store. */
 export interface ClavesDesbloqueadas {
-	x25519Private: Uint8Array;
-	ed25519Private: Uint8Array;
+	llavero: Llavero;
 	x25519Public: Uint8Array;
 	ed25519Public: Uint8Array;
 }
@@ -48,19 +50,12 @@ export const clavesDesbloqueadas = declararStore<ClavesDesbloqueadas | null>('cl
 	clearOn: ['lock', 'logout']
 });
 
-// Pendiente #64 (paso 1): soltar la referencia no borra los bytes — quedan
-// en el heap hasta que el recolector los reuse, y un volcado de memoria con
-// la bóveda ya bloqueada los encontraría. Al bloquear, cerrar sesión o
-// reemplazar las claves, las privadas anteriores se ponen en cero. Si el
-// valor nuevo reusa el mismo arreglo, ése no se toca. Las copias que haya
-// hecho el wasm o un `slice()` no se alcanzan desde acá (pasos 2 y 3).
+// Pendiente #64: al bloquear, cerrar sesión o reemplazar las claves, el
+// llavero anterior se cierra (pone las privadas en cero en el WASM o en el
+// proceso nativo). Si el valor nuevo reusa el mismo llavero, no se toca.
 let clavesPrevias: ClavesDesbloqueadas | null = null;
 clavesDesbloqueadas.subscribe((nuevas) => {
-	if (clavesPrevias && clavesPrevias !== nuevas) {
-		for (const viejo of [clavesPrevias.x25519Private, clavesPrevias.ed25519Private]) {
-			if (viejo !== nuevas?.x25519Private && viejo !== nuevas?.ed25519Private) viejo.fill(0);
-		}
-	}
+	if (clavesPrevias && clavesPrevias.llavero !== nuevas?.llavero) clavesPrevias.llavero.cerrar();
 	clavesPrevias = nuevas;
 });
 

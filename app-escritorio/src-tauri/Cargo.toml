@@ -33,6 +33,14 @@ tauri-plugin-log = "2"
 # `desktop` activa la segunda implementación SQLite de los repos ya
 # migrados (auth/mfa/smtp_config/self_registration/recovery_kit).
 ellkan-backend = { path = "../../backend", features = ["desktop"] }
+# #64 (3): operaciones del llavero nativo (`src/llavero.rs`).
+ellkan-crypto = { path = "../../crates/ellkan-crypto" }
+# #65 (F-55): agente SSH propio — leer claves OpenSSH guardadas en la bóveda y
+# firmar los desafíos de `ssh`/`git` sin escribirlas a disco. Sin RSA: su crate
+# tiene el aviso RUSTSEC-2023-0071 (canal lateral al firmar), y el agente firma.
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "ecdsa", "p256", "p384"] }
+ssh-encoding = { version = "0.2", features = ["alloc"] }
+signature = "2"
 axum = "0.8.9"
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "net", "io-util", "time"] }
 # F-56: el canal de la extensión ejecuta cada pedido contra el router del
@@ -84,3 +92,12 @@ keyring = { version = "3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "2.0"
+# #69: llavero real en Linux (Secret Service: GNOME Keyring, KWallet) — sin
+# la feature, `keyring` usa un almacén en memoria que «parece guardar pero no
+# persiste». Variante async (zbus, puro Rust): no necesita libdbus al compilar.
+keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
+# #69 (F-52 en Linux): bloquear la bóveda al bloquear la pantalla, escuchando
+# logind (`Lock`) y el salvapantallas (`ActiveChanged`) por D-Bus. Misma
+# versión que trae `secret-service`.
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+futures-util = "0.3"

@@ -36,6 +36,7 @@ export const categorias: Categoria[] = [
 			{ href: '/admin/policies/self-registration', label: (t) => t.admin.nav.politicaSelfRegistration },
 			{ href: '/admin/policies/emergency-access', label: (t) => t.admin.nav.politicaEmergencia },
 			{ href: '/admin/policies/retention', label: (t) => t.admin.nav.politicaRetencion },
+			{ href: '/admin/policies/offline', label: (t) => t.admin.nav.politicaSinConexion },
 			{ href: '/admin/policies/legal', label: (t) => t.admin.nav.politicaLegal }
 		]
 	},

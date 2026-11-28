@@ -72,7 +72,8 @@ const vistas = {
 	detalle: document.getElementById('vista-detalle-item') as HTMLElement,
 	formulario: document.getElementById('vista-form-recurso') as HTMLElement,
 	cuenta: document.getElementById('vista-cuenta') as HTMLElement,
-	noSoportado: document.getElementById('vista-no-soportado') as HTMLElement
+	noSoportado: document.getElementById('vista-no-soportado') as HTMLElement,
+	appBloqueada: document.getElementById('vista-app-bloqueada') as HTMLElement
 };
 
 /** Layout de dos columnas (spec 06 §5bis, comparado contra capturas reales
@@ -1096,10 +1097,45 @@ botonCancelarDispositivo.addEventListener('click', async () => {
 // sin este chequeo, reabrirlo forzaba a repetir flujos enteros aunque el
 // estado siguiera vigente (bug real reportado por el usuario, para el caso
 // de dispositivo). ---
+// F-56 fase 2 (#63): con la app de escritorio abierta, la extensión se
+// empareja sola (un paso, sin URL ni contraseña) y le pregunta todo a la
+// app. Si la app está bloqueada, se espera a que se desbloquee ahí.
+const errorApp = document.getElementById('error-app') as HTMLElement;
+async function intentarEmparejarConApp(): Promise<boolean> {
+	try {
+		const estado = await cliente.request<{ bloqueada: boolean; email: string | null }>('APP_ESTADO');
+		if (estado.bloqueada) {
+			mostrarVista('appBloqueada');
+			return true;
+		}
+		const sesion = await cliente.request<{ email: string; serverUrl: string }>('APP_CONECTAR');
+		mostrarSesionActiva(sesion.email, sesion.serverUrl);
+		return true;
+	} catch {
+		return false; // app sin el puente (versión anterior): login de siempre
+	}
+}
+(document.getElementById('boton-abrir-app') as HTMLButtonElement).addEventListener('click', () => {
+	void cliente.request('APP_ABRIR').catch(() => {});
+});
+(document.getElementById('boton-reintentar-app') as HTMLButtonElement).addEventListener('click', async () => {
+	ocultarError(errorApp);
+	const estado = await cliente.request<{ bloqueada: boolean }>('APP_ESTADO').catch(() => ({ bloqueada: true }));
+	if (estado.bloqueada) {
+		mostrarError(errorApp, 'Sigue bloqueado. Desbloquealo en la ventana de Ellkan.');
+		return;
+	}
+	await intentarEmparejarConApp();
+});
+(document.getElementById('boton-usar-servidor') as HTMLButtonElement).addEventListener('click', () => {
+	mostrarVista('login');
+});
+
 (async () => {
 	// F-56: con la app de escritorio de este equipo abierta, se usa por native
 	// messaging (sin puerto). Si no, el archivo de conexión de siempre.
 	const appDisponible = await cliente.request<boolean>('APP_ESCRITORIO_DISPONIBLE').catch(() => false);
+	if (appDisponible && (await intentarEmparejarConApp())) return;
 	const servidorDeEscritorio = appDisponible ? URL_APP_ESCRITORIO : await leerServidorDeEscritorio();
 	if (servidorDeEscritorio) {
 		servidorInicial = servidorDeEscritorio;

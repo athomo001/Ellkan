@@ -193,6 +193,12 @@ struct DesktopJson {
     /// (`ellkan_nm_host.exe`) le pasa a la app los pedidos de la extensión.
     #[serde(skip_serializing_if = "Option::is_none")]
     pipe: Option<String>,
+    /// F-55 (#65): canal de la CLI (`ellkan-cli run/env/git-credential`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cli: Option<String>,
+    /// F-55 (#65): socket del agente SSH (`SSH_AUTH_SOCK` / `IdentityAgent`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_agent: Option<String>,
 }
 
 /// Escribe `~/.ellkan/desktop.json` (spec/13 §3) — el archivo de
@@ -209,7 +215,13 @@ struct DesktopJson {
 /// consumidores, pero no reemplaza ni debilita el `Authorization: Bearer
 /// <session_id>` real que `AuthenticatedUserDesktop` ya exige en cada
 /// request — ver `router.rs`.
-pub fn escribir_desktop_json(port: u16, version: &str, pipe: Option<&str>) -> anyhow::Result<()> {
+pub fn escribir_desktop_json(
+    port: u16,
+    version: &str,
+    pipe: Option<&str>,
+    cli: Option<&str>,
+    ssh_agent: Option<&str>,
+) -> anyhow::Result<()> {
     let token = crate::b64::encode(&ellkan_crypto::aleatoriedad::bytes_aleatorios::<32>());
     let datos = DesktopJson {
         port,
@@ -217,6 +229,8 @@ pub fn escribir_desktop_json(port: u16, version: &str, pipe: Option<&str>) -> an
         pid: std::process::id(),
         version: version.to_string(),
         pipe: pipe.map(str::to_string),
+        cli: cli.map(str::to_string),
+        ssh_agent: ssh_agent.map(str::to_string),
     };
     let ruta = dir_home_ellkan()?.join("desktop.json");
     escribir_archivo_privado(&ruta, &serde_json::to_vec_pretty(&datos)?)?;

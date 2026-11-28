@@ -61,11 +61,11 @@ stateDiagram-v2
 ```
 
 **Mientras está desbloqueada**, en memoria están:
-- tus claves privadas (en la web y la app, en la memoria de la ventana; en la extensión, en su almacenamiento de sesión, que también vive en memoria);
+- tus claves privadas: en la web, dentro de un «llavero» en la memoria de WebAssembly que sólo hace operaciones (abrir un sobre, firmar) y no entrega los bytes; en la app de escritorio, en el proceso nativo, en memoria que no se pagina a disco y cifrada con una clave del proceso mientras no se usa (en Windows); en la extensión sin la app, en su almacenamiento de sesión (también en memoria). Con la extensión conectada a la app, la extensión no tiene claves: se las pide a la app;
 - las contraseñas que revelaste o copiaste;
 - en el modo "sólo memoria" de la app conectada, las contraseñas que se pidieron al servidor.
 
-Al bloquear se descartan: en la web y la app, los bytes de las claves privadas se sobrescriben con ceros en ese momento, no sólo se sueltan. Las copias que hacen el motor de JavaScript o la parte en WebAssembly al usarlas, y las contraseñas reveladas (texto), no se pueden borrar así: el navegador decide cuándo reutiliza esa memoria, así que pueden quedar restos un tiempo. Por eso conviene **bloquear al alejarte** y dejar activos el bloqueo por inactividad y el bloqueo con Windows.
+Al bloquear se descartan: el llavero pone las claves en cero en ese momento (en la web, en la memoria de WebAssembly; en la app, en el proceso nativo). Las contraseñas reveladas (texto) y las copias puntuales que se hacen al cambiar la contraseña maestra no se pueden borrar así: el navegador decide cuándo reutiliza esa memoria, así que pueden quedar restos un tiempo. Por eso conviene **bloquear al alejarte** y dejar activos el bloqueo por inactividad y el bloqueo con Windows.
 
 ---
 
@@ -78,12 +78,12 @@ Al bloquear se descartan: en la web y la app, los bytes de las claves privadas s
 | 3 | Escucha la **red** (Wi-Fi pública, proxy) | ❌ No | Entre tu equipo y el servidor viaja texto cifrado, y además va por HTTPS si el servidor lo tiene configurado. El login es una firma: tu contraseña nunca viaja. |
 | 3b | Conoce tu **correo** y pide tu clave al servidor | ❌ No | El servidor sólo entrega tu clave privada (cifrada) a quien prueba que conoce la contraseña maestra, con una prueba derivada de ella que no sirve para descifrar. Un intento equivocado recibe la misma respuesta que un correo que no existe, y hay un cupo de 10 intentos por minuto. |
 | 4 | Roba tu **notebook apagada o con la bóveda bloqueada** | ❌ No, salvo que adivine tu contraseña maestra | La base local tiene sólo texto cifrado. Argon2id hace lento probar contraseñas, pero una contraseña maestra débil se puede adivinar sin conexión: usá una frase larga. |
-| 5 | **Malware en tu sesión**, o alguien que hace un **volcado de memoria** con la bóveda **desbloqueada** | ⚠️ Sí | Las claves están en memoria. Ningún gestor de contraseñas protege contra esto: un programa con tu nivel de acceso también puede leer la pantalla y el teclado. |
+| 5 | **Malware en tu sesión**, o alguien que hace un **volcado de memoria** con la bóveda **desbloqueada** | ⚠️ Sí | Las claves hacen falta para descifrar. En la app de Windows un volcado tomado entre operaciones las encuentra cifradas, pero un programa con tu nivel de acceso puede pedirle a la app que descifre, o leer la pantalla y el teclado: ningún gestor de contraseñas protege contra esto. |
 | 6 | Una **página web** maliciosa intenta hablarle a la app de escritorio | ❌ No | La extensión habla con la app por *native messaging* (sin puerto de red). El puerto local que sigue abierto para la ventana de la app rechaza a cualquier página web (403) y exige una sesión. |
 | 7 | **Otro usuario de la misma PC** con Windows | ❌ No | La base está en tu perfil, y el canal entre la extensión y la app es una tubería sólo para tu usuario. Un administrador del equipo sí puede leer tu memoria (caso 5). |
 | 8 | Consigue un **link de "compartir externo"** | ⚠️ Sí, ese secreto | Es la excepción deliberada: la clave va en el link. Por eso vencen, se agotan y pueden pedir una contraseña adicional enviada por otro canal. |
 | 9 | Consigue tu **kit de recuperación** y tu correo | ⚠️ Sí | El kit es otra forma de entrar: guardalo separado de la computadora. |
-| 10 | Te **bloquean o borran la cuenta** en el servidor | — | La app de escritorio conectada borra la bóveda local apenas se entera (sólo ante un aviso firmado por ese servidor) y la extensión cierra sesión. Un equipo que nunca vuelve a conectarse conserva sus datos. |
+| 10 | Te **bloquean o borran la cuenta** en el servidor | — | La app de escritorio conectada borra la bóveda local apenas se entera (sólo ante un aviso firmado por ese servidor) y la extensión cierra sesión. Un equipo que nunca vuelve a conectarse conserva sus datos; si la organización fijó un **límite de uso sin conexión**, pasado ese plazo la app no los abre hasta reconectarse (es una política: quien tiene la contraseña maestra y el archivo podría leerlo con otra herramienta). |
 
 ### Caso 1: roban la base del servidor
 

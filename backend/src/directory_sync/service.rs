@@ -22,7 +22,9 @@ use crate::scim::repository::ScimUserRepository;
 use ellkan_crypto::aead;
 use ellkan_crypto::secretos::ClaveSecreta32;
 
-use super::models::{ATRIBUTOS_PROHIBIDOS, CambioGrupoUsuario, DirectorySyncConfig, EntradaLdap, ResultadoSync};
+use super::models::{
+    ATRIBUTOS_PROHIBIDOS, CambioGrupoUsuario, DirectorySyncConfig, EntradaLdap, FuenteGrupos, GrupoExterno, ResultadoSync,
+};
 use super::repository::DirectorySyncConfigRepository;
 
 /// Resuelve el nombre de grupo desde un valor crudo de `memberOf` — si
@@ -33,6 +35,46 @@ fn nombre_de_grupo_desde_valor_ldap(valor: &str) -> String {
         Some((_, resto)) => resto.split(',').next().unwrap_or(resto).trim().to_string(),
         None => valor.trim().to_string(),
     }
+}
+
+/// spec/15 §6.1 (#54): la OU más cercana del DN del usuario (`ou=Ventas,…`):
+/// su DN y su nombre.
+fn dn_de_ou(dn_usuario: &str) -> Option<(String, String)> {
+    let partes: Vec<&str> = dn_usuario.split(',').collect();
+    let i = partes.iter().position(|p| p.trim().to_lowercase().starts_with("ou="))?;
+    let nombre = partes[i].trim()[3..].trim().to_string();
+    Some((partes[i..].iter().map(|p| p.trim()).collect::<Vec<_>>().join(","), nombre))
+}
+
+/// spec/15 §8: el valor del directorio es input externo. Sin caracteres de
+/// control, sin espacios de más, hasta 100 caracteres; vacío → ninguno.
+fn nombre_de_grupo_valido(prefijo: &str, base: &str) -> Option<String> {
+    let limpio: String = format!("{prefijo}{}", base.trim()).chars().filter(|c| !c.is_control()).collect();
+    let limpio = limpio.split_whitespace().collect::<Vec<_>>().join(" ");
+    if limpio.is_empty() || limpio == prefijo.trim() {
+        return None;
+    }
+    Some(limpio.chars().take(100).collect())
+}
+
+/// spec/15 §6.1 (#54): id estable de un objeto del directorio — `entryUUID`
+/// (OpenLDAP) u `objectGUID` (AD, en hexadecimal). `None` si no se puede
+/// leer (sin permiso, DN que no existe): se vincula por el DN.
+async fn id_estable_de_dn(ldap: &mut ldap3::Ldap, dn: &str) -> Option<String> {
+    let (filas, _) = ldap
+        .search(dn, Scope::Base, "(objectClass=*)", vec!["entryUUID", "objectGUID"])
+        .await
+        .ok()?
+        .success()
+        .ok()?;
+    let se = SearchEntry::construct(filas.into_iter().next()?);
+    if let Some(uuid) = se.attrs.get("entryUUID").and_then(|v| v.first()) {
+        return Some(format!("uuid:{}", uuid.to_lowercase()));
+    }
+    se.bin_attrs
+        .get("objectGUID")
+        .and_then(|v| v.first())
+        .map(|b| format!("guid:{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -251,6 +293,34 @@ where
         Ok(())
     }
 
+    /// spec/15 §6 (#54): valida y guarda las fuentes de grupos.
+    pub async fn actualizar_fuentes_grupos(&self, fuentes: Vec<FuenteGrupos>) -> Result<(), DomainError> {
+        if fuentes.len() > 10 {
+            return Err(DomainError::ValidacionInvalida("como mucho 10 fuentes de grupos".into()));
+        }
+        for f in &fuentes {
+            match f.kind.as_str() {
+                "member_of" | "ou" => {}
+                "attribute" if f.attribute.as_deref().is_some_and(|a| !a.trim().is_empty()) => {}
+                "attribute" => return Err(DomainError::ValidacionInvalida("una fuente `attribute` necesita el atributo".into())),
+                otro => return Err(DomainError::ValidacionInvalida(format!("tipo de fuente desconocido: {otro}"))),
+            }
+            if let Some(a) = &f.attribute
+                && ATRIBUTOS_PROHIBIDOS.contains(&a.to_lowercase().as_str())
+            {
+                return Err(DirectorySyncError::AtributoProhibido(a.clone()).into());
+            }
+            if f.prefix.as_deref().is_some_and(|p| p.chars().count() > 30 || p.chars().any(char::is_control)) {
+                return Err(DomainError::ValidacionInvalida(
+                    "el prefijo lleva hasta 30 caracteres, sin caracteres de control".into(),
+                ));
+            }
+        }
+        let json = serde_json::to_value(&fuentes).expect("serializar fuentes no falla");
+        self.config.actualizar_fuentes_grupos(&json).await?;
+        Ok(())
+    }
+
     /// #53: sincronización automática y tope de bajas.
     pub async fn actualizar_sync_automatico(
         &self,
@@ -285,10 +355,36 @@ where
         let campo_email = cfg.attribute_mapping.get("email").cloned().unwrap_or_else(|| "mail".into());
         let campo_nombre = cfg.attribute_mapping.get("display_name").cloned().unwrap_or_else(|| "cn".into());
 
-        let mut atributos = vec![campo_external_id.as_str(), campo_email.as_str(), campo_nombre.as_str()];
-        if cfg.sync_groups {
-            atributos.push(cfg.group_membership_attribute.as_str());
+        // spec/15 §6 (#54): fuentes de grupos. Sin fuentes configuradas, la
+        // de antes: un atributo multivaluado, todos los valores, por nombre.
+        let fuentes: Vec<FuenteGrupos> = if !cfg.sync_groups {
+            Vec::new()
+        } else if cfg.group_sources.is_empty() {
+            vec![FuenteGrupos {
+                kind: "legado".into(),
+                attribute: Some(cfg.group_membership_attribute.clone()),
+                allow: vec!["*".into()],
+                ..Default::default()
+            }]
+        } else {
+            cfg.group_sources.clone()
+        };
+        let atributo_de = |f: &FuenteGrupos| -> Option<String> {
+            match f.kind.as_str() {
+                "member_of" => Some(f.attribute.clone().unwrap_or_else(|| "memberOf".into())),
+                "attribute" | "legado" => f.attribute.clone(),
+                _ => None,
+            }
+        };
+        let mut nombres_atributos = vec![campo_external_id.clone(), campo_email.clone(), campo_nombre.clone()];
+        for f in &fuentes {
+            if let Some(a) = atributo_de(f)
+                && !nombres_atributos.contains(&a)
+            {
+                nombres_atributos.push(a);
+            }
         }
+        let atributos: Vec<&str> = nombres_atributos.iter().map(String::as_str).collect();
 
         let (resultados, _res) = ldap
             .search(base_dn, Scope::Subtree, &filtro, atributos)
@@ -297,27 +393,74 @@ where
             .success()
             .map_err(|e| DirectorySyncError::Ldap(e.to_string()))?;
 
-        let _ = ldap.unbind().await;
-
+        // Id estable de cada DN de grupo u OU (una búsqueda por DN distinto).
+        let mut ids_estables: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
         let mut entradas = Vec::new();
         for r in resultados {
             let se = SearchEntry::construct(r);
             let external_id = se.attrs.get(&campo_external_id).and_then(|v| v.first()).cloned();
             let email = se.attrs.get(&campo_email).and_then(|v| v.first()).cloned();
             let nombre = se.attrs.get(&campo_nombre).and_then(|v| v.first()).cloned();
-            let grupos = if cfg.sync_groups {
-                se.attrs
-                    .get(&cfg.group_membership_attribute)
-                    .map(|valores| valores.iter().map(|v| nombre_de_grupo_desde_valor_ldap(v)).collect())
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
+            let mut grupos: Vec<GrupoExterno> = Vec::new();
+            for f in &fuentes {
+                // (valor crudo, nombre base, DN a resolver si corresponde)
+                let candidatos: Vec<(String, String, Option<String>)> = match f.kind.as_str() {
+                    "member_of" | "legado" => atributo_de(f)
+                        .and_then(|a| se.attrs.get(&a).cloned())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|v| {
+                            let base = nombre_de_grupo_desde_valor_ldap(&v);
+                            let dn = (f.kind == "member_of" && v.contains('=')).then(|| v.clone());
+                            (v, base, dn)
+                        })
+                        .collect(),
+                    "attribute" => atributo_de(f)
+                        .and_then(|a| se.attrs.get(&a).cloned())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|v| (v.clone(), v, None))
+                        .collect(),
+                    "ou" => dn_de_ou(&se.dn)
+                        .map(|(dn_ou, nombre_ou)| (dn_ou.clone(), nombre_ou, Some(dn_ou)))
+                        .into_iter()
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for (crudo, base, dn) in candidatos {
+                    if !f.admite(&crudo) {
+                        continue;
+                    }
+                    let Some(nombre_grupo) = nombre_de_grupo_valido(f.prefix.as_deref().unwrap_or(""), &base) else {
+                        continue;
+                    };
+                    let external_id = match dn {
+                        Some(dn) => {
+                            if !ids_estables.contains_key(&dn) {
+                                let id = id_estable_de_dn(&mut ldap, &dn).await;
+                                ids_estables.insert(dn.clone(), id);
+                            }
+                            ids_estables[&dn].clone().unwrap_or_else(|| format!("dn:{}", dn.to_lowercase()))
+                        }
+                        None if f.kind == "legado" => format!("nombre:{}", nombre_grupo.to_lowercase()),
+                        None => format!("valor:{}", crudo.trim().to_lowercase()),
+                    };
+                    let g = GrupoExterno {
+                        fuente: if f.kind == "legado" { "legado".into() } else { f.clave() },
+                        external_id,
+                        nombre: nombre_grupo,
+                    };
+                    if !grupos.contains(&g) {
+                        grupos.push(g);
+                    }
+                }
+            }
             if let (Some(external_id), Some(email)) = (external_id, email) {
                 entradas.push(EntradaLdap { external_id, email, display_name: nombre.unwrap_or_default(), grupos });
             }
         }
 
+        let _ = ldap.unbind().await;
         Ok(entradas)
     }
 
@@ -341,7 +484,7 @@ where
             }
 
             if cfg.sync_groups {
-                let deseados: std::collections::HashSet<&str> = entrada.grupos.iter().map(String::as_str).collect();
+                let deseados: std::collections::HashSet<&str> = entrada.grupos.iter().map(|g| g.nombre.as_str()).collect();
                 let actuales: Vec<GrupoDeUsuario> = match &existente {
                     Some(u) => self.miembros.grupos_gestionados_de(u.id).await?,
                     None => Vec::new(),
@@ -486,18 +629,20 @@ where
                     continue;
                 };
 
-                for nombre_grupo in &entrada.grupos {
-                    let group_id = self.grupos.buscar_o_crear_raiz_gestionado(nombre_grupo).await?;
-                    if let Err(e) = self.miembros.agregar_simple(group_id, usuario.id, false, None).await
-                        && !matches!(e, crate::error::RepoError::Conflict)
-                    {
-                        return Err(e.into());
-                    }
+                // #54: cada grupo se resuelve por su vínculo estable (fuente +
+                // id del directorio); un renombre en el directorio renombra el
+                // mismo grupo. Alta como pendiente si el grupo ya comparte
+                // recursos (los sobres los completa un manager, §6.2).
+                let mut deseados: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+                for g in &entrada.grupos {
+                    let group_id = self.grupos.resolver_vinculado(&g.fuente, &g.external_id, &g.nombre).await?;
+                    self.grupos.agregar_desde_directorio(group_id, usuario.id).await?;
+                    deseados.insert(group_id);
                 }
 
-                let deseados: std::collections::HashSet<&str> = entrada.grupos.iter().map(String::as_str).collect();
+                // Las bajas sí se aplican en el acto (Principio 2).
                 for actual in self.miembros.grupos_gestionados_de(usuario.id).await? {
-                    if !deseados.contains(actual.name.as_str()) {
+                    if !deseados.contains(&actual.group_id) {
                         let recursos_compartidos = self.permisos.recursos_por_grantee("group", actual.group_id).await?;
                         self.miembros.quitar(actual.group_id, usuario.id, &recursos_compartidos).await?;
                     }

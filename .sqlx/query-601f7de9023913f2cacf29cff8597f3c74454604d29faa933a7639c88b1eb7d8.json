@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into group_external_links (source, external_id, group_id) values ($1, $2, $3)\n               on conflict (source, external_id) do update set group_id = excluded.group_id, last_seen_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "601f7de9023913f2cacf29cff8597f3c74454604d29faa933a7639c88b1eb7d8"
+}

@@ -7,10 +7,9 @@
 //! exportados usan getters en vez de campos públicos porque wasm-bindgen no
 //! soporta acceso directo a campos de un struct exportado.
 //!
-//! La clave privada en claro sí cruza hacia JS (a propósito): el store de
-//! sesión del cliente ("memory", spec `07-frontend-web.md` sección 1) la
-//! mantiene en memoria mientras dura la sesión, igual criterio ya fijado
-//! para la extensión (F-04) — nunca se persiste a disco desde acá.
+//! La clave privada en claro cruza hacia JS sólo al abrir el blob: desde #64
+//! la sesión la guarda en un `Llavero` (memoria del WASM, en cero al
+//! cerrarse) y no como `Uint8Array`. Nunca se persiste a disco desde acá.
 
 use secrecy::SecretBox;
 use wasm_bindgen::prelude::*;
@@ -470,4 +469,92 @@ pub fn crear_archivo_7z_cifrado(nombre_archivo: String, contenido: Vec<u8>, pass
     writer.push_archive_entry(entrada, Some(Cursor::new(contenido))).map_err(err_js)?;
     let salida = writer.finish().map_err(err_js)?;
     Ok(salida.into_inner())
+}
+
+/// #64 (2): las dos claves privadas de la sesión, guardadas DENTRO de la
+/// memoria del WASM mientras la bóveda está desbloqueada. JS sólo tiene un
+/// identificador: pide «abrí este sobre» o «firmá esto» y nunca ve los
+/// bytes, salvo con `exportar_*` (re-sellar con otra passphrase, sellar el
+/// material de recuperación), que el llamador pone en cero enseguida.
+/// `free()` (bloqueo, cierre de sesión) pone las claves en cero: a
+/// diferencia de un `Uint8Array` de JS, que el recolector puede copiar y
+/// soltar sin borrar, acá el borrado es determinístico.
+#[wasm_bindgen]
+pub struct Llavero {
+    x25519: zeroize::Zeroizing<[u8; 32]>,
+    ed25519: zeroize::Zeroizing<[u8; 32]>,
+}
+
+fn arreglo_32(mut v: Vec<u8>, que: &str) -> Result<zeroize::Zeroizing<[u8; 32]>, JsValue> {
+    let r = if v.len() == 32 {
+        let mut a = zeroize::Zeroizing::new([0u8; 32]);
+        a.copy_from_slice(&v);
+        Ok(a)
+    } else {
+        Err(err_js(format!("{que} debe ser de 32 bytes")))
+    };
+    v.zeroize();
+    r
+}
+
+#[wasm_bindgen]
+impl Llavero {
+    /// Toma las privadas (el `Vec` de entrada se pone en cero). El llamador
+    /// tiene que poner en cero sus propios `Uint8Array` después.
+    #[wasm_bindgen(constructor)]
+    pub fn new(x25519_private: Vec<u8>, ed25519_private: Vec<u8>) -> Result<Llavero, JsValue> {
+        Ok(Llavero {
+            x25519: arreglo_32(x25519_private, "la clave privada X25519")?,
+            ed25519: arreglo_32(ed25519_private, "la clave privada Ed25519")?,
+        })
+    }
+
+    pub fn abrir_sellado(&self, sellado: Vec<u8>) -> Result<Vec<u8>, JsValue> {
+        crate::llavero::abrir_sellado(&self.x25519, &sellado).map_err(|_| err_js("no se pudo abrir (clave incorrecta o datos corruptos)"))
+    }
+
+    pub fn firmar(&self, mensaje: Vec<u8>) -> Vec<u8> {
+        crate::llavero::firmar(&self.ed25519, &mensaje).to_vec()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn firmar_reemplazo_clave_privada(
+        &self,
+        challenge: Vec<u8>,
+        blob: Vec<u8>,
+        nonce: Vec<u8>,
+        salt: Vec<u8>,
+        m_cost_kib: u32,
+        t_cost: u32,
+        p_cost: u32,
+        auth_key: Vec<u8>,
+    ) -> Vec<u8> {
+        let parametros = parametros_de(m_cost_kib, t_cost, p_cost);
+        let r = Reemplazo {
+            blob: &blob,
+            nonce: &nonce,
+            salt: &salt,
+            parametros: &parametros,
+            auth_key: &auth_key,
+        };
+        crate::llavero::firmar_reemplazo(&self.ed25519, &challenge, &r).to_vec()
+    }
+
+    pub fn publica_x25519(&self) -> Vec<u8> {
+        crate::llavero::publica_x25519(&self.x25519).to_vec()
+    }
+
+    pub fn publica_ed25519(&self) -> Vec<u8> {
+        crate::llavero::publica_ed25519(&self.ed25519).to_vec()
+    }
+
+    /// Copia de la privada X25519 para un uso puntual. Ponerla en cero después.
+    pub fn exportar_x25519(&self) -> Vec<u8> {
+        self.x25519.to_vec()
+    }
+
+    /// Copia de la privada Ed25519 para un uso puntual. Ponerla en cero después.
+    pub fn exportar_ed25519(&self) -> Vec<u8> {
+        self.ed25519.to_vec()
+    }
 }

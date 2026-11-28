@@ -9,6 +9,7 @@
 // volver a pedir la passphrase ni re-derivar nada.
 
 import { cargarCrypto } from '../crypto/wasm';
+import { crearLlavero } from '../crypto/llavero';
 import { bytesABase64, base64ABytes } from '../crypto/b64';
 import { deviceTokenHashB64 } from '../crypto/device';
 import { api } from '#lib/api/client';
@@ -37,6 +38,10 @@ export interface VinculacionServidor {
 	userId?: string;
 	/** Cuándo se fijó la clave: un aviso emitido antes no vale. */
 	fijadaEn?: string;
+	/** spec/15 §7 (#56): última vez que el servidor aceptó esta cuenta. */
+	ultimoContactoOk?: string;
+	/** spec/15 §7 (#56): TTL sin conexión de la organización (null = sin límite). */
+	offlineMaxHoras?: number | null;
 }
 
 /**
@@ -270,7 +275,7 @@ export async function diagnosticarCuentaRemota(
 	}
 	if (!challenge?.nonce_b64) return { estado: 'servidor_invalido' };
 
-	const firma = wasm.firmar(claves.ed25519Private, base64ABytes(challenge.nonce_b64));
+	const firma = await claves.llavero.firmar(base64ABytes(challenge.nonce_b64));
 	const deviceTokenHash = await deviceTokenHashB64();
 
 	let verify: { estado: string; session_id?: string; user_id?: string } | undefined;
@@ -320,7 +325,24 @@ export async function sesionRemotaVigente(v: VinculacionServidor, claves: Claves
 		throw err;
 	}
 	sesionesRemotas.set(clave, { sessionId, vence: Date.now() + VIDA_SESION_REMOTA_MS });
+	void anotarContactoOk(v, sessionId);
 	return sessionId;
+}
+
+/** spec/15 §7 (#56): el servidor acaba de aceptar la cuenta. Se anota cuándo
+ * y se trae el TTL sin conexión vigente de la organización. */
+async function anotarContactoOk(v: VinculacionServidor, sessionId: string): Promise<void> {
+	let offlineMaxHoras: number | null | undefined;
+	try {
+		offlineMaxHoras = (await clienteRemoto(v.serverUrl, sessionId).get<{ offline_max_hours: number | null }>('/offline-policy'))
+			.offline_max_hours;
+	} catch {
+		/* servidor anterior a #56: sin límite */
+		offlineMaxHoras = null;
+	}
+	const actual = obtenerVinculacion(v.email);
+	if (!actual || actual.serverUrl !== v.serverUrl) return;
+	guardarVinculacion({ ...actual, ultimoContactoOk: new Date().toISOString(), offlineMaxHoras });
 }
 
 export function olvidarSesionRemota(v: VinculacionServidor): void {
@@ -402,9 +424,10 @@ export async function conectarDesdeServidor(
 	// (es el AAD del blob).
 	email = remota.email;
 	const abierta = remota.abierta;
+	// #64: llavero temporal para diagnosticar contra el servidor. Con copias:
+	// `abierta` se sigue usando para re-sellar más abajo.
 	const claves: ClavesDesbloqueadas = {
-		x25519Private: abierta.x25519Private,
-		ed25519Private: abierta.ed25519Private,
+		llavero: await crearLlavero(abierta.x25519Private.slice(), abierta.ed25519Private.slice()),
 		x25519Public: wasm.clave_publica_x25519_de(abierta.x25519Private),
 		ed25519Public: wasm.clave_publica_ed25519_de(abierta.ed25519Private)
 	};

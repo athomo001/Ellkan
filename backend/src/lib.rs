@@ -32,6 +32,7 @@ pub mod metadata;
 pub mod mfa;
 pub mod notificaciones;
 pub mod observabilidad;
+pub mod offline_policy;
 pub mod passkeys;
 pub mod password_policy;
 pub mod rate_limit;
@@ -712,6 +713,9 @@ pub fn construir_router(estado: AppState) -> Router {
 
     let groups_router = Router::new()
         .route("/", get(groups::handlers::listar).post(groups::handlers::crear))
+        // spec/15 §6.2 (#54): miembros pendientes de sobres.
+        .route("/pending-members", get(groups::handlers::pendientes))
+        .route("/{id}/members/{user_id}/envelopes", post(groups::handlers::completar_pendiente))
         .route("/{id}", get(groups::handlers::obtener).delete(groups::handlers::eliminar))
         .route("/{id}/subgroups", get(groups::handlers::subgrupos))
         .route("/{id}/resources", get(groups::handlers::recursos_compartidos))
@@ -995,6 +999,9 @@ pub fn construir_router(estado: AppState) -> Router {
         .nest("/admin/self-registration-policy", admin_self_registration_policy_router)
         .nest("/admin/sharing-policy", admin_sharing_policy_router)
         .nest("/admin/data-retention-policy", admin_retention_policy_router)
+        // spec/15 §7 (#56): TTL sin conexión.
+        .route("/offline-policy", get(offline_policy::obtener))
+        .route("/admin/offline-policy", get(offline_policy::obtener_admin).put(offline_policy::actualizar))
         .nest("/admin/account-recovery-policy", admin_account_recovery_policy_router)
         .nest("/account-recovery", account_recovery_router)
         .nest("/admin/account-recovery/requests", admin_account_recovery_requests_router)

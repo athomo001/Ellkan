@@ -201,7 +201,7 @@ async function clavesMetadataRemotas(
 	try {
 		const activas = await remoto.get<{ id: string; own_sealed_private_key_b64: string | null }[]>('/metadata-keys');
 		for (const c of activas) {
-			if (c.own_sealed_private_key_b64) mapa.set(c.id, wasm.abrir_sellado(claves.x25519Private, base64ABytes(c.own_sealed_private_key_b64)));
+			if (c.own_sealed_private_key_b64) mapa.set(c.id, await claves.llavero.abrirSellado(base64ABytes(c.own_sealed_private_key_b64)));
 		}
 	} catch {
 		// Sin acceso a las claves de equipo: esos recursos se cuentan como omitidos.
@@ -266,7 +266,7 @@ async function copiarComoConflicto(resourceId: string): Promise<string | null> {
 	if (!secreto) return null;
 
 	const aadVieja = aad(resourceId, recurso.created_by);
-	const dek = wasm.abrir_sellado(claves.x25519Private, base64ABytes(secreto.sealed_dek_b64));
+	const dek = await claves.llavero.abrirSellado(base64ABytes(secreto.sealed_dek_b64));
 	const metadataJson = JSON.parse(
 		new TextDecoder().decode(
 			wasm.descifrar_aead(dek, base64ABytes(recurso.metadata_nonce_b64), base64ABytes(recurso.metadata_ciphertext_b64), aadVieja)
