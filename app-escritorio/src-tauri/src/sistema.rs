@@ -547,6 +547,7 @@ mod pruebas {
 
   #[test]
   fn las_claves_del_llavero_de_la_app_se_borran_y_las_ajenas_no() {
+    let _candado = crate::CANDADO_PRUEBAS_LLAVERO.lock().unwrap_or_else(|e| e.into_inner());
     let propia = keyring::Entry::new("Ellkan", "vault_prueba-borrado").unwrap();
     let ajena = keyring::Entry::new("OtraApp", "vault_prueba-borrado").unwrap();
     propia.set_password("envoltura").unwrap();
@@ -568,9 +569,167 @@ mod pruebas {
   }
 }
 
-#[cfg(not(windows))]
+/// #68/#69 (Linux): inicio con la sesión y enlaces `ellkan://` con los
+/// archivos `.desktop` estándar de freedesktop (sirven en GNOME, KDE, XFCE…).
+/// Con AppImage se usa la ruta del AppImage (`$APPIMAGE`), no la del binario
+/// montado en `/tmp`, que cambia en cada arranque.
+#[cfg(target_os = "linux")]
+mod linux_impl {
+  use super::ARG_MINIMIZADO;
+  use std::path::PathBuf;
+
+  fn ejecutable() -> Option<String> {
+    let ruta = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok())?;
+    Some(ruta.display().to_string())
+  }
+
+  /// Comillas para el `Exec=` de un `.desktop` (spec de freedesktop).
+  fn citado(ruta: &str) -> String {
+    format!("\"{}\"", ruta.replace('\\', "\\\\").replace('"', "\\\"").replace('`', "\\`").replace('$', "\\$"))
+  }
+
+  fn config_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+      .map(PathBuf::from)
+      .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+  }
+
+  fn data_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+      .map(PathBuf::from)
+      .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+  }
+
+  fn archivo_autostart() -> Option<PathBuf> {
+    Some(config_dir()?.join("autostart/ellkan.desktop"))
+  }
+
+  fn archivo_enlaces() -> Option<PathBuf> {
+    Some(data_dir()?.join("applications/ellkan-enlaces.desktop"))
+  }
+
+  fn linea_exec(extra: &str) -> Option<String> {
+    let mut l = format!("Exec={}", citado(&ejecutable()?));
+    if crate::portable::activo() {
+      l.push(' ');
+      l.push_str(crate::portable::BANDERA);
+    }
+    l.push_str(extra);
+    Some(l)
+  }
+
+  fn escribir(ruta: &PathBuf, contenido: &str) -> Result<(), String> {
+    if let Some(dir) = ruta.parent() {
+      std::fs::create_dir_all(dir).map_err(|e| format!("no se pudo crear {}: {e}", dir.display()))?;
+    }
+    std::fs::write(ruta, contenido).map_err(|e| format!("no se pudo escribir {}: {e}", ruta.display()))
+  }
+
+  pub fn autostart_activo() -> bool {
+    let (Some(ruta), Some(exec)) = (archivo_autostart(), linea_exec(&format!(" {ARG_MINIMIZADO}"))) else {
+      return false;
+    };
+    std::fs::read_to_string(ruta).is_ok_and(|c| c.lines().any(|l| l == exec))
+  }
+
+  pub fn configurar_autostart(activo: bool) -> Result<(), String> {
+    let ruta = archivo_autostart().ok_or("no se encontró la carpeta de configuración")?;
+    if !activo {
+      return match std::fs::remove_file(&ruta) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+      };
+    }
+    let exec = linea_exec(&format!(" {ARG_MINIMIZADO}")).ok_or("no se pudo resolver la ruta del ejecutable")?;
+    escribir(
+      &ruta,
+      &format!(
+        "[Desktop Entry]
+Type=Application
+Name=Ellkan
+{exec}
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
+"
+      ),
+    )
+  }
+
+  pub fn enlaces_activos() -> bool {
+    let Some(ruta) = archivo_enlaces() else { return false };
+    let Some(exec) = linea_exec(" %u") else { return false };
+    let registrado = std::process::Command::new("xdg-mime")
+      .args(["query", "default", "x-scheme-handler/ellkan"])
+      .output()
+      .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "ellkan-enlaces.desktop");
+    registrado && std::fs::read_to_string(ruta).is_ok_and(|c| c.lines().any(|l| l == exec))
+  }
+
+  pub fn configurar_enlaces(activo: bool) -> Result<(), String> {
+    let ruta = archivo_enlaces().ok_or("no se encontró la carpeta de aplicaciones")?;
+    if activo {
+      let exec = linea_exec(" %u").ok_or("no se pudo resolver la ruta del ejecutable")?;
+      escribir(
+        &ruta,
+        &format!(
+          "[Desktop Entry]
+Type=Application
+Name=Ellkan
+{exec}
+MimeType=x-scheme-handler/{};
+NoDisplay=true
+Terminal=false
+",
+          ellkan_backend::desktop::enlaces::ESQUEMA
+        ),
+      )?;
+      let ok = std::process::Command::new("xdg-mime")
+        .args(["default", "ellkan-enlaces.desktop", "x-scheme-handler/ellkan"])
+        .status()
+        .is_ok_and(|s| s.success());
+      if let Some(dir) = ruta.parent() {
+        let _ = std::process::Command::new("update-desktop-database").arg(dir).status();
+      }
+      if ok {
+        Ok(())
+      } else {
+        Err("no se pudo registrar ellkan:// (falta xdg-mime)".into())
+      }
+    } else {
+      match std::fs::remove_file(&ruta) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+      }
+    }
+  }
+
+  pub fn preguntar_borrar_datos() -> bool {
+    false
+  }
+
+  /// Secret Service no permite listar por prefijo sin abrir la colección:
+  /// las de Ellkan se borran una por una desde `borrar_envoltura_llavero`.
+  pub fn borrar_credenciales_llavero() -> usize {
+    0
+  }
+
+  #[cfg(test)]
+  mod pruebas {
+    #[test]
+    fn el_exec_cita_la_ruta() {
+      assert_eq!(super::citado("/opt/My App/ellkan"), "\"/opt/My App/ellkan\"");
+      assert_eq!(super::citado("/a/$x"), "\"/a/\\$x\"");
+    }
+  }
+}
+#[cfg(target_os = "linux")]
+pub use linux_impl::{
+  autostart_activo, borrar_credenciales_llavero, configurar_autostart, configurar_enlaces, enlaces_activos, preguntar_borrar_datos,
+};
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod otros {
-  const NO_SOPORTADO: &str = "esta función sólo está disponible en Windows por ahora";
+  const NO_SOPORTADO: &str = "esta función todavía no está disponible en este sistema";
   pub fn autostart_activo() -> bool {
     false
   }
@@ -590,7 +749,7 @@ mod otros {
     0
   }
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub use otros::{
   autostart_activo, borrar_credenciales_llavero, configurar_autostart, configurar_enlaces, enlaces_activos, preguntar_borrar_datos,
 };

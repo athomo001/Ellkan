@@ -50,9 +50,9 @@ const { comandoDeConexion, crearRecurso, infoConexion, urlSegura, verSecreto } =
 async function clavesDePrueba() {
 	const wasm = await cargarCryptoEnNode();
 	const id = wasm.generar_identidad();
+	const { crearLlavero } = await import('./llavero');
 	return {
-		x25519Private: id.x25519_private,
-		ed25519Private: id.ed25519_private,
+		llavero: await crearLlavero(id.x25519_private, id.ed25519_private),
 		x25519Public: id.x25519_public,
 		ed25519Public: id.ed25519_public
 	};

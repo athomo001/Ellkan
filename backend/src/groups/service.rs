@@ -128,6 +128,67 @@ where
         self.autorizado_para_administrar(actor_id, group_id).await
     }
 
+    /// spec/15 §6.2 (#54): miembros que entraron por el directorio a grupos
+    /// que ya comparten recursos y esperan sus sobres — sólo de los grupos
+    /// que `actor_id` puede administrar (directo, por un ancestro, o admin de
+    /// organización). El cliente los completa en segundo plano.
+    pub async fn pendientes(&self, actor_id: Uuid) -> Result<Vec<super::models::MiembroPendiente>, DomainError> {
+        let todos = self.grupos.pendientes_para(actor_id, true).await?;
+        let mut autorizados = std::collections::HashMap::new();
+        let mut resultado = Vec::new();
+        for p in todos {
+            let ok = match autorizados.get(&p.group_id) {
+                Some(ok) => *ok,
+                None => {
+                    let ok = self.autorizado_para_administrar(actor_id, p.group_id).await?;
+                    autorizados.insert(p.group_id, ok);
+                    ok
+                }
+            };
+            if ok {
+                resultado.push(p);
+            }
+        }
+        Ok(resultado)
+    }
+
+    /// #54: guarda los sobres de un miembro pendiente y lo activa. Tienen que
+    /// cubrir exactamente los recursos del grupo que le faltan.
+    pub async fn completar_pendiente(
+        &self,
+        actor_id: Uuid,
+        group_id: Uuid,
+        user_id: Uuid,
+        envelopes: Vec<EnvelopeParaMiembroNuevo>,
+    ) -> Result<(), DomainError> {
+        if !self.autorizado_para_administrar(actor_id, group_id).await? {
+            return Err(DomainError::PermissionDenied);
+        }
+        let pendiente = self
+            .grupos
+            .pendientes_para(actor_id, true)
+            .await?
+            .into_iter()
+            .find(|p| p.group_id == group_id && p.user_id == user_id)
+            .ok_or(DomainError::NotFound)?;
+        let esperados: std::collections::HashSet<Uuid> = pendiente.resource_ids.into_iter().collect();
+        let recibidos: std::collections::HashSet<Uuid> = envelopes.iter().map(|e| e.resource_id).collect();
+        if esperados != recibidos {
+            return Err(DomainError::ValidacionInvalida(
+                "los sobres deben cubrir exactamente los recursos del grupo que le faltan".into(),
+            ));
+        }
+        if !self.grupos.completar_pendiente(group_id, user_id, &envelopes).await? {
+            return Err(DomainError::Conflict);
+        }
+        let _ = self.eventos.send(DomainEvent::Auditoria(
+            EventoAuditoria::nuevo(AuditEventType::GroupMemberAdded, Some(actor_id))
+                .con_sujeto("group", group_id)
+                .con_metadata(serde_json::json!({ "user_id": user_id, "origen": "directory_sync", "sobres_completados": envelopes.len() })),
+        ));
+        Ok(())
+    }
+
     pub async fn subgrupos(&self, group_id: Uuid) -> Result<Vec<Group>, DomainError> {
         Ok(self.grupos.hijos_directos(group_id).await?)
     }

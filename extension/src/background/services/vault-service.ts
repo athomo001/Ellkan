@@ -9,6 +9,7 @@
 // script/popup sin arrastrar su runtime"). Compartir/carpetas/tags siguen
 // siendo sólo de la app web — spec 06 §5bis, "Abrir en la app web" cubre eso.
 
+import { enModoApp, listarDesdeApp, secretoDesdeApp } from './modo-app';
 import { cargarCrypto } from '../wasm';
 import { bytesABase64, base64ABytes } from '../../../../frontend/src/lib/crypto/b64';
 import { uuidABytes } from '../../../../frontend/src/lib/crypto/uuid';
@@ -238,6 +239,8 @@ async function cargarClavesMetadataCompartidas(
 
 export const VaultService = {
 	async listar(): Promise<ItemVault[]> {
+		// F-56 fase 2 (#63): emparejada con la app, le pregunta a ella.
+		if (await enModoApp()) return listarDesdeApp();
 		const wasm = await cargarCrypto();
 		const { serverUrl, sessionId, x25519Private } = await sesionActiva();
 
@@ -312,6 +315,7 @@ export const VaultService = {
 	 * fetch) — evita 3 llamadas separadas para 3 campos que ya vienen en el
 	 * mismo blob cifrado. */
 	async revelarSecreto(resourceId: string): Promise<SecretoRevelado> {
+		if (await enModoApp()) return secretoDesdeApp(resourceId);
 		const wasm = await cargarCrypto();
 		const { serverUrl, sessionId, x25519Private } = await sesionActiva();
 
@@ -331,6 +335,7 @@ export const VaultService = {
 	 * recurso nace `shared_key` (compartible más adelante desde la app web)
 	 * — si no hay ninguna todavía, cae a `user_key` sin romper la creación. */
 	async crear(datos: DatosRecurso): Promise<void> {
+		if (await enModoApp()) throw new Error('Con la app de escritorio emparejada, creá y editá las claves en la app.');
 		const wasm = await cargarCrypto();
 		const { serverUrl, sessionId, userId, x25519Private } = await sesionActiva();
 		const x25519Public = wasm.clave_publica_x25519_de(x25519Private);
@@ -375,6 +380,7 @@ export const VaultService = {
 	 * sólo para quien edita), con concurrencia optimista real (`If-Match`
 	 * sobre `updatedAt`, que el caller vio en su último `listar()`). */
 	async editar(item: ItemVault, datos: DatosRecurso): Promise<{ updatedAt: string }> {
+		if (await enModoApp()) throw new Error('Con la app de escritorio emparejada, creá y editá las claves en la app.');
 		// F-58: el formulario del popup sólo conoce usuario/contraseña; guardar
 		// un `api-token` desde acá perdería `key_id`, `token_secret`, `expires_at`…
 		if (item.resourceTypeSlug === 'api-token') throw new Error('Los tokens se editan desde la app de Ellkan.');

@@ -69,7 +69,7 @@ export async function adaptarRecurso(
 	if (!conSecreto && creador !== userIdLocal) return null;
 
 	const wasm = await cargarCrypto();
-	const dek = wasm.abrir_sellado(claves.x25519Private, base64ABytes(item.secret.sealed_dek_b64));
+	const dek = await claves.llavero.abrirSellado(base64ABytes(item.secret.sealed_dek_b64));
 	const aadServidor = aad(item.id, creador);
 	const aadLocal = aad(item.id, userIdLocal);
 

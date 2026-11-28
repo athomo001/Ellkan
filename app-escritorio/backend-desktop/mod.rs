@@ -80,14 +80,19 @@ async fn reparar_checksums_por_fin_de_linea(pool: &SqlitePool, migrador: &sqlx::
     }
     let filas: Vec<(i64, Vec<u8>)> = sqlx::query_as("select version, checksum from _sqlx_migrations").fetch_all(pool).await?;
     for (version, guardado) in filas {
-        let Some(m) = migrador.iter().find(|m| m.version == version) else { continue };
+        let Some(m) = migrador.iter().find(|m| m.version == version) else {
+            continue;
+        };
         if crate::checksum_difiere_solo_en_fin_de_linea(m, &guardado) {
             sqlx::query("update _sqlx_migrations set checksum = ? where version = ?")
                 .bind(&m.checksum[..])
                 .bind(version)
                 .execute(pool)
                 .await?;
-            tracing::warn!(version, "checksum de migración guardado con otros finales de línea (CRLF/LF) — actualizado, el SQL es el mismo");
+            tracing::warn!(
+                version,
+                "checksum de migración guardado con otros finales de línea (CRLF/LF) — actualizado, el SQL es el mismo"
+            );
         }
     }
     Ok(())
@@ -188,6 +193,12 @@ struct DesktopJson {
     /// (`ellkan_nm_host.exe`) le pasa a la app los pedidos de la extensión.
     #[serde(skip_serializing_if = "Option::is_none")]
     pipe: Option<String>,
+    /// F-55 (#65): canal de la CLI (`ellkan-cli run/env/git-credential`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cli: Option<String>,
+    /// F-55 (#65): socket del agente SSH (`SSH_AUTH_SOCK` / `IdentityAgent`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_agent: Option<String>,
 }
 
 /// Escribe `~/.ellkan/desktop.json` (spec/13 §3) — el archivo de
@@ -204,7 +215,13 @@ struct DesktopJson {
 /// consumidores, pero no reemplaza ni debilita el `Authorization: Bearer
 /// <session_id>` real que `AuthenticatedUserDesktop` ya exige en cada
 /// request — ver `router.rs`.
-pub fn escribir_desktop_json(port: u16, version: &str, pipe: Option<&str>) -> anyhow::Result<()> {
+pub fn escribir_desktop_json(
+    port: u16,
+    version: &str,
+    pipe: Option<&str>,
+    cli: Option<&str>,
+    ssh_agent: Option<&str>,
+) -> anyhow::Result<()> {
     let token = crate::b64::encode(&ellkan_crypto::aleatoriedad::bytes_aleatorios::<32>());
     let datos = DesktopJson {
         port,
@@ -212,6 +229,8 @@ pub fn escribir_desktop_json(port: u16, version: &str, pipe: Option<&str>) -> an
         pid: std::process::id(),
         version: version.to_string(),
         pipe: pipe.map(str::to_string),
+        cli: cli.map(str::to_string),
+        ssh_agent: ssh_agent.map(str::to_string),
     };
     let ruta = dir_home_ellkan()?.join("desktop.json");
     escribir_archivo_privado(&ruta, &serde_json::to_vec_pretty(&datos)?)?;

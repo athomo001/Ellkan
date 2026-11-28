@@ -26,8 +26,10 @@
 //!
 //! Protocolo (igual en la tubería y en native messaging): mensajes JSON con
 //! un prefijo de 4 bytes little-endian con su largo.
-//! - Pedido: `{"id", "tipo": "ping"}` o
-//!   `{"id", "tipo": "http", "metodo", "ruta", "headers": {..}, "cuerpo_b64"}`.
+//! - Pedido: `{"id", "tipo": "ping"}`,
+//!   `{"id", "tipo": "http", "metodo", "ruta", "headers": {..}, "cuerpo_b64"}` o
+//!   (F-56 fase 2, #63) `{"id", "tipo": "boveda", "op", "args"}` → la ventana
+//!   de la app contesta (`puente_extension.rs`).
 //! - Respuesta: `{"id", "ok": true}` (ping), `{"id", "status", "headers", "cuerpo_b64"}`
 //!   o `{"id", "error"}`.
 
@@ -99,7 +101,9 @@ pub fn carpeta_de_la_app() -> Option<PathBuf> {
   std::env::current_exe().ok()?.parent().map(PathBuf::from)
 }
 
-fn crear(ruta: &str, primera: bool) -> std::io::Result<NamedPipeServer> {
+/// Tubería con ACL sólo para el dueño y sin clientes remotos (también la usa
+/// `terminal.rs` para el agente SSH y la CLI).
+pub(crate) fn crear_tuberia(ruta: &str, primera: bool) -> std::io::Result<NamedPipeServer> {
   let sddl: Vec<u16> = "D:P(A;;GA;;;OW)".encode_utf16().chain(std::iter::once(0)).collect();
   let mut descriptor = PSECURITY_DESCRIPTOR::default();
   // SAFETY: SDDL terminado en 0; el descriptor se libera con `LocalFree` abajo.
@@ -128,7 +132,7 @@ pub fn iniciar(router: axum::Router) -> Result<String, String> {
   let nombre = tuberia::nombre_aleatorio()?.replacen("ellkan-conectar-", "ellkan-app-", 1);
   let ruta = tuberia::ruta_de(&nombre);
   let host_esperado = carpeta_de_la_app().map(|c| c.join(EJECUTABLE_HOST)).ok_or("no se encontró la carpeta de la app")?;
-  let primera = crear(&ruta, true).map_err(|e| format!("no se pudo crear la tubería de la extensión: {e}"))?;
+  let primera = crear_tuberia(&ruta, true).map_err(|e| format!("no se pudo crear la tubería de la extensión: {e}"))?;
 
   tauri::async_runtime::spawn(async move {
     let mut servidor = primera;
@@ -137,7 +141,7 @@ pub fn iniciar(router: axum::Router) -> Result<String, String> {
         log::warn!("tubería de la extensión: conexión fallida: {e}");
       }
       let conectado = servidor;
-      servidor = match crear(&ruta, false) {
+      servidor = match crear_tuberia(&ruta, false) {
         Ok(s) => s,
         Err(e) => {
           log::error!("tubería de la extensión: no se pudo seguir escuchando: {e}");
@@ -222,6 +226,14 @@ async fn responder(pedido: &Value, router: axum::Router) -> Value {
       }
       Err(e) => json!({ "id": id, "error": e }),
     },
+    Some("boveda") => {
+      let op = pedido.get("op").and_then(Value::as_str).unwrap_or("");
+      let args = pedido.get("args").cloned().unwrap_or(Value::Null);
+      match crate::puente_extension::atender(op, args).await {
+        Ok(resultado) => json!({ "id": id, "resultado": resultado }),
+        Err(e) => json!({ "id": id, "error": e }),
+      }
+    }
     _ => json!({ "id": id, "error": "tipo de pedido desconocido" }),
   }
 }

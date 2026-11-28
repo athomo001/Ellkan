@@ -56,6 +56,10 @@
     ],
     "android": {
       "debugApplicationIdSuffix": ".debug"
+    },
+    "linux": {
+      "deb": { "depends": ["libayatana-appindicator3-1", "xdg-utils"] },
+      "rpm": { "depends": ["libappindicator-gtk3", "xdg-utils"] }
     }
   },
   "plugins": {

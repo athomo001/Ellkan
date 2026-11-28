@@ -129,7 +129,7 @@ export async function comprobarEstadoCuenta(v: VinculacionServidor, claves: Clav
 	const publicaB64 = bytesABase64(claves.ed25519Public);
 	const emitidoEn = new Date().toISOString();
 	const mensaje = `ellkan:estado-cuenta:v1\n${v.email}\n${publicaB64}\n${emitidoEn}`;
-	const firma = wasm.firmar(claves.ed25519Private, new TextEncoder().encode(mensaje));
+	const firma = await claves.llavero.firmar(new TextEncoder().encode(mensaje));
 	const respuesta = await clienteRemoto(v.serverUrl, null).post<{ estado: string; aviso?: AvisoFirmado }>('/auth/estado-cuenta', {
 		email: v.email,
 		public_key_ed25519_b64: publicaB64,

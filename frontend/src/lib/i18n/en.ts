@@ -14,6 +14,7 @@ const en: Diccionario = {
 		titulo: 'Sign in — Ellkan',
 		subtitulo: 'Sign in with your Ellkan account.',
 		email: 'Email',
+		emailOUsuario: 'Email or username',
 		passphrase: 'Passphrase',
 		iniciarSesion: 'Sign in',
 		sinCuenta: "Don't have an account?",
@@ -179,6 +180,8 @@ const en: Diccionario = {
 		expandirNav: 'Expand menu'
 	},
 	lockOverlay: {
+		sinConexion:
+			'Your organization requires checking your account with the server at least every {horas} h, and it could not be done. Connect to the network (or VPN) and unlock again.',
 		titulo: 'Session locked',
 		hint: '— inactive for a while. Your session is still active, you just need to unlock.',
 		passphrase: 'Passphrase',
@@ -212,6 +215,8 @@ const en: Diccionario = {
 			'This content may already have been consumed by this same page load — if you need to see it again, a new link will be needed.'
 	},
 	vault: {
+		claveSsh: 'SSH private key (optional)',
+		claveSshHint: 'OpenSSH, Ed25519 or ECDSA, without its own passphrase (the vault already encrypts it). With the app’s SSH agent on, ssh and git use it without it touching the disk.',
 		titulo: 'Vault',
 		cargando: 'Loading…',
 		conteo: (n: number) => `${n} ${n === 1 ? 'resource' : 'resources'} in your vault.`,
@@ -819,6 +824,21 @@ const en: Diccionario = {
 		filtracionesVeces: 'seen {{n}} times'
 	},
 	settingsDesktop: {
+		terminalIntTitulo: 'Terminal: SSH agent, CLI and git',
+		terminalIntHint: 'Let ssh, git and the CLI use this vault’s keys without writing them to disk or asking you. Only while the vault is unlocked, and only for your user on this computer: any program you run can request them while this is on.',
+		terminalIntActivar: 'Turn on the terminal integration',
+		terminalIntSsh: 'SSH agent — add this to your SSH configuration (~/.ssh/config on Windows; on Linux, to your shell). It uses the “SSH private key” of SSH items:',
+		terminalIntGit: 'git — HTTPS credentials come from the item whose site matches the host:',
+		terminalIntRun: 'Environment variables for one command only (run) or to load into the shell (env):',
+		terminalConectar: 'Terminal for "Connect"',
+		terminalAutomatica: 'Automatic (the first one found)',
+		terminalHint: 'Ellkan looked for the terminals installed on this computer; each receives the command in its own way. If you installed Ellkan as a Flatpak, the password does not travel by itself: it is copied to the clipboard to paste.',
+		capacidadesTitulo: 'This desktop’s compatibility',
+		capBandeja: 'System tray icon',
+		capAtajo: 'Global keyboard shortcut',
+		capLlavero: 'System keyring (unlock without password)',
+		capTerminal: 'Terminal for "Connect"',
+		capacidadesHint: 'What is not available does not break: it falls back (e.g. without a tray the window minimizes instead of hiding; on Wayland without the shortcuts portal, the global shortcut is unavailable).',
 		actualizacionesTitulo: 'Updates',
 		actualizacionesHint: 'Every version is signed: the app checks the signature before installing and rejects any tampered package. Your vault is backed up automatically before the database is migrated.',
 		actualizacionesPortable: 'Portable mode does not update itself: download the new ZIP from the releases page and replace the folder (your data stays in the data folder).',
@@ -895,6 +915,12 @@ const en: Diccionario = {
 		extensionErrorGenerico: 'Could not complete the operation with the extension.'
 	},
 	settingsProfile: {
+		usuarioTitulo: 'Username',
+		usuarioHint:
+			'Optional: sign in with it instead of your email. 3 to 32 letters, numbers, ".", "_" or "-". If it does not let you sign in with the username, sign in once with your email and password.',
+		usuarioCampo: 'Username',
+		usuarioGuardar: 'Save',
+		usuarioGuardado: 'Saved.',
 		titulo: 'My profile',
 		perfilTitulo: 'Profile',
 		email: 'Email',
@@ -945,6 +971,12 @@ const en: Diccionario = {
 		tokenSinToken: 'You have not generated one on this device yet.'
 	},
 	admin: {
+		politicaSinConexion: {
+			titulo: 'Offline use (desktop app)',
+			hint: 'How many hours, at most, a linked desktop app may go without checking the account with this server. Past that, the app does not open the local vault until it reconnects: the local copy of someone who was removed stops opening by itself. Empty = no limit.',
+			horas: 'Maximum hours offline',
+			sinLimite: 'No limit'
+		},
 		landing: {
 			titulo: 'Administration',
 			hint: 'Pick a section to manage the organization.'
@@ -966,6 +998,7 @@ const en: Diccionario = {
 			politicaMfa: 'MFA policy',
 			politicaPassword: 'Passphrase policy',
 			politicaRetencion: 'Data retention',
+			politicaSinConexion: 'Offline use',
 			politicaLegal: 'Legal texts',
 			politicaRecovery: 'Account recovery',
 			politicaSelfRegistration: 'Self-registration',
@@ -1296,6 +1329,21 @@ const en: Diccionario = {
 			tokenGenerado: 'Token generated — copy it now, it will not be shown again:'
 		},
 		directorySync: {
+			fuentesHint:
+				'Group sources (optional): several at once, e.g. AD groups, department and OU. Each group is tied to the directory object: if it is renamed there, the same group is renamed here. Whoever joins a group that already shares passwords stays pending until a group manager opens Ellkan. With no sources, the attribute above is used.',
+			fuente: 'Source',
+			fuenteTipo: 'Type',
+			fuenteMemberOf: 'Directory groups (memberOf)',
+			fuenteAtributo: 'Attribute (department, company…)',
+			fuenteOu: 'Organizational unit (OU)',
+			fuenteAtributoNombre: 'Attribute',
+			fuentePrefijo: 'Name prefix',
+			fuentePermitir: 'Only bring those containing (comma-separated, * = all)',
+			fuentePermitirMemberOf: 'Required for directory groups: without it, none are brought (avoids creating hundreds of technical groups).',
+			fuentePermitirHint: 'Empty = all.',
+			fuenteExcluir: 'Exclude those containing (comma-separated)',
+			fuenteQuitar: 'Remove source',
+			fuenteAgregar: 'Add group source',
 			titulo: 'Directory Sync (LDAP)',
 			ldapUrl: 'LDAP URL',
 			bindDn: 'Bind DN',

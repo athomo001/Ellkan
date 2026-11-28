@@ -11,11 +11,15 @@
 	import { enlacePendiente } from '#lib/tauri/sistema';
 	import { instalarRegistroEnArchivo } from '#lib/tauri/registro';
 	import { limpiarRestosWeb } from '#lib/crypto/totp-local';
+	import { escucharPuenteExtension } from '#lib/tauri/puenteExtension';
 
 	let { children } = $props();
 
 	// Escritorio: errores de la interfaz al `Ellkan.log` (no-op en la web).
 	instalarRegistroEnArchivo();
+
+	// F-56 fase 2 (#63): la extensión emparejada pregunta a esta ventana (no-op en la web).
+	void escucharPuenteExtension();
 
 	// QA-08: el desbloqueo rápido TOTP (F-38) ya no existe en la web; se borra
 	// lo que haya quedado guardado de antes (no-op en el escritorio).

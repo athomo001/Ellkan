@@ -47,15 +47,15 @@ interface NodoArbolCrudo {
 export async function listarArbolCarpetas(claves: ClavesDesbloqueadas): Promise<NodoCarpeta[]> {
 	const wasm = await cargarCrypto();
 	const crudos = await api.get<NodoArbolCrudo[]>('/folders');
-	return crudos.map((n) => {
-		const bytes = wasm.abrir_sellado(claves.x25519Private, base64ABytes(n.name_ciphertext_b64));
+	return Promise.all(crudos.map(async (n) => {
+		const bytes = await claves.llavero.abrirSellado(base64ABytes(n.name_ciphertext_b64));
 		return {
 			id: n.folder_id,
 			parentId: n.parent_folder_id,
 			nombre: new TextDecoder().decode(bytes),
 			groupId: n.group_id ?? null
 		};
-	});
+	}));
 }
 
 export async function crearCarpeta(

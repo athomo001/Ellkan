@@ -2,6 +2,7 @@
 
 mod admin_db;
 mod api;
+mod app_local;
 mod config;
 mod crypto_local;
 
@@ -108,6 +109,35 @@ enum Comando {
         /// Va después de `--`: sin eso no se distingue del `resource_id` opcional
         #[arg(last = true, required = true)]
         comando: Vec<String>,
+    },
+    /// F-55: corre un comando con campos de recursos como variables de
+    /// entorno SÓLO del hijo, pidiéndoselos a la app de escritorio en curso
+    /// (sin login). `--env VARIABLE=recurso[.campo]`, repetible; campo:
+    /// password (default), user, uri, notes. Ej.:
+    /// `ellkan-cli run --env DB_PASS=MiBase -- ./deploy.sh`
+    Run {
+        #[arg(long = "env", value_parser = app_local::parsear_env, required = true)]
+        env: Vec<(String, String, String)>,
+        #[arg(last = true, required = true)]
+        comando: Vec<String>,
+    },
+    /// F-55: imprime los campos de un recurso como `export …` (o `$env:` en
+    /// PowerShell) para cargarlos en la shell: `eval "$(ellkan-cli env MiBase)"`.
+    /// Variables `<PREFIJO>_USER`, `_PASSWORD`, `_URL`.
+    Env {
+        recurso: String,
+        #[arg(long, default_value = "ELLKAN")]
+        prefijo: String,
+        /// `posix` (bash/zsh) o `powershell`. Default: powershell en Windows.
+        #[arg(long)]
+        shell: Option<String>,
+    },
+    /// F-55: git credential helper. `git config --global credential.helper
+    /// "ellkan-cli git-credential"` — la credencial sale del recurso cuyo sitio
+    /// coincide con el host, nunca se guarda en `~/.git-credentials`.
+    GitCredential {
+        /// `get` (los demás, `store`/`erase`, no hacen nada: Ellkan no guarda lo que git le pasa)
+        accion: String,
     },
     /// Subcomandos de administración (F-41 básicos)
     Admin {
@@ -353,7 +383,7 @@ fn login(cliente: &Cliente, email: &str) -> anyhow::Result<()> {
     let passphrase = leer_passphrase("Passphrase: ")?;
 
     let blob = blob_desde_perfil(&perfil)?;
-    let clave = crypto_local::reconstruir_clave_privada(&passphrase, &blob, email)?;
+    let clave = crypto_local::reconstruir_clave_privada(&passphrase, &blob, email, perfil.user_id)?;
 
     // Perfiles creados antes de F-02 no tienen device token todavía — se
     // genera acá una sola vez y se persiste, en vez de fallar.
@@ -399,7 +429,7 @@ fn login(cliente: &Cliente, email: &str) -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("respuesta de verify sin session_id (requiere_cambiar_passphrase)"))?;
             println!("Esta cuenta tiene una passphrase provisoria — hay que cambiarla antes de poder operar.");
             let nueva_passphrase = leer_passphrase("Passphrase nueva: ")?;
-            let req = reemplazo_firmado(cliente, &clave, &nueva_passphrase, email)?;
+            let req = reemplazo_firmado(cliente, &clave, &nueva_passphrase, email, perfil.user_id)?;
             cliente.change_passphrase(session_parcial, &req.0)?;
             println!(
                 "Passphrase cambiada — la sesión murió (mismo criterio que un cambio de passphrase normal). Corré 'ellkan-cli login --email {email}' de nuevo con la passphrase nueva."
@@ -419,7 +449,7 @@ fn login(cliente: &Cliente, email: &str) -> anyhow::Result<()> {
     // re-sella con la misma passphrase y los parámetros actuales. Si falla,
     // la sesión ya está iniciada: se avisa y se reintenta en el próximo login.
     if !cliente.prelogin(email)?.auth_key_required {
-        match reemplazo_firmado(cliente, &clave, &passphrase, email).and_then(|(req, sellada)| {
+        match reemplazo_firmado(cliente, &clave, &passphrase, email, perfil.user_id).and_then(|(req, sellada)| {
             cliente.kdf_upgrade(session_id, &req)?;
             Ok(sellada)
         }) {
@@ -445,8 +475,11 @@ fn reemplazo_firmado(
     clave: &crypto_local::ClavePrivadaReconstruida,
     passphrase: &SecretBox<String>,
     email: &str,
+    user_id: Uuid,
 ) -> anyhow::Result<(api::CambiarPassphraseRequest, ellkan_crypto::clave_privada::ClavePrivadaSellada)> {
-    let sellada = crypto_local::sellar(passphrase, &clave.privadas_concatenadas(), email)
+    // #49: lo que se re-sella ya va con el `user_id` como AAD.
+    let aad = ellkan_crypto::clave_privada::aad_de_usuario(&user_id.to_string());
+    let sellada = crypto_local::sellar(passphrase, &clave.privadas_concatenadas(), &aad)
         .map_err(|_| anyhow::anyhow!("no se pudo re-sellar la clave privada"))?;
     let blob = &sellada.blob;
     let auth_key = sellada.auth_key.expose_secret();
@@ -555,7 +588,7 @@ fn abrir_dek_del_recurso(
     passphrase: &SecretBox<String>,
 ) -> anyhow::Result<(ellkan_crypto::secretos::ClaveSecreta32, api::SecretoResponse)> {
     let blob = blob_desde_perfil(perfil)?;
-    let clave = crypto_local::reconstruir_clave_privada(passphrase, &blob, &perfil.email)?;
+    let clave = crypto_local::reconstruir_clave_privada(passphrase, &blob, &perfil.email, perfil.user_id)?;
     let secreto = cliente.obtener_secreto(sesion.session_id, resource_id)?;
     let sealed_dek = B64.decode(&secreto.sealed_dek_b64)?;
     let dek = crypto_local::abrir_dek(&clave.x25519, &sealed_dek)?;
@@ -765,7 +798,7 @@ fn ejecutar(cliente: &Cliente, resource_id: Option<Uuid>, env_var: &str, env: &[
     let sesion = config::cargar_sesion()?;
     let passphrase = leer_passphrase("Passphrase: ")?;
     // Una sola derivación de la clave privada (Argon2) para todos los recursos.
-    let clave = crypto_local::reconstruir_clave_privada(&passphrase, &blob_desde_perfil(&perfil)?, &perfil.email)?;
+    let clave = crypto_local::reconstruir_clave_privada(&passphrase, &blob_desde_perfil(&perfil)?, &perfil.email, perfil.user_id)?;
 
     let pedidos = resource_id.map(|id| (env_var.to_string(), id)).into_iter().chain(env.iter().cloned());
     let mut variables = Vec::new();
@@ -811,6 +844,9 @@ fn main() -> anyhow::Result<()> {
         Comando::Read { resource_id } => leer(&cliente, *resource_id)?,
         Comando::List { filter } => listar(&cliente, filter.as_deref())?,
         Comando::Exec { resource_id, env_var, env, comando } => ejecutar(&cliente, *resource_id, env_var, env, comando)?,
+        Comando::Run { env, comando } => correr_con_app(env, comando)?,
+        Comando::Env { recurso, prefijo, shell } => imprimir_env(recurso, prefijo, shell.as_deref())?,
+        Comando::GitCredential { accion } => credencial_git(accion)?,
         Comando::Admin { accion } => match accion {
             AdminAccion::CreateUser { email, display_name, role } => {
                 if role != "user" && role != "admin" {
@@ -948,5 +984,84 @@ fn main() -> anyhow::Result<()> {
         },
     }
 
+    Ok(())
+}
+
+/// F-55: `run` — variables sólo para el hijo; el código de salida es el suyo.
+fn correr_con_app(env: &[(String, String, String)], comando: &[String]) -> anyhow::Result<()> {
+    let mut valores: Vec<(String, zeroize::Zeroizing<String>)> = Vec::new();
+    let mut cache: std::collections::HashMap<String, app_local::Campos> = std::collections::HashMap::new();
+    for (var, recurso, campo) in env {
+        if !cache.contains_key(recurso) {
+            cache.insert(recurso.clone(), app_local::campos(recurso)?);
+        }
+        let valor = cache[recurso].campo(campo)?;
+        valores.push((var.clone(), zeroize::Zeroizing::new(valor.to_string())));
+    }
+    drop(cache);
+    let mut hijo = std::process::Command::new(&comando[0]);
+    hijo.args(&comando[1..]);
+    for (var, valor) in &valores {
+        hijo.env(var, valor.as_str());
+    }
+    let estado = hijo.status().map_err(|e| anyhow::anyhow!("no se pudo ejecutar {}: {e}", comando[0]))?;
+    drop(valores);
+    std::process::exit(estado.code().unwrap_or(1));
+}
+
+/// F-55: `env` — para cargar en la shell (las variables sí quedan en ella).
+fn imprimir_env(recurso: &str, prefijo: &str, shell: Option<&str>) -> anyhow::Result<()> {
+    if !prefijo.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || prefijo.is_empty() {
+        anyhow::bail!("prefijo inválido: {prefijo}");
+    }
+    let powershell = match shell {
+        Some("powershell") | Some("pwsh") => true,
+        Some("posix") | Some("bash") | Some("zsh") => false,
+        Some(otra) => anyhow::bail!("shell desconocida: {otra} (posix o powershell)"),
+        None => cfg!(windows),
+    };
+    let c = app_local::campos(recurso)?;
+    for (sufijo, valor) in [("USER", c.usuario.as_str()), ("PASSWORD", c.password.as_str()), ("URL", c.uri.as_str())] {
+        let v = app_local::citar(valor, powershell);
+        if powershell {
+            println!("$env:{prefijo}_{sufijo} = {v}");
+        } else {
+            println!("export {prefijo}_{sufijo}={v}");
+        }
+    }
+    Ok(())
+}
+
+/// F-55: protocolo de credential helper de git (`git help credential`).
+fn credencial_git(accion: &str) -> anyhow::Result<()> {
+    use std::io::BufRead;
+    let mut host = String::new();
+    let mut protocolo = String::new();
+    for linea in std::io::stdin().lock().lines() {
+        let linea = linea?;
+        if linea.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = linea.split_once('=') {
+            match k {
+                "host" => host = v.to_string(),
+                "protocol" => protocolo = v.to_string(),
+                _ => {}
+            }
+        }
+    }
+    if accion != "get" || host.is_empty() || (protocolo != "https" && !protocolo.is_empty()) {
+        return Ok(());
+    }
+    // Si no hay credencial (o la app está cerrada/bloqueada), git sigue con el
+    // siguiente helper o la pide: no se imprime nada.
+    if let Ok(r) = app_local::pedir("credencial_git", json!({ "host": host })) {
+        let usuario = r.get("username").and_then(|v| v.as_str()).unwrap_or("");
+        let password = zeroize::Zeroizing::new(r.get("password").and_then(|v| v.as_str()).unwrap_or("").to_string());
+        if !password.is_empty() {
+            println!("username={usuario}");
+            println!("password={}", password.as_str());
+        }
+    }
     Ok(())
 }

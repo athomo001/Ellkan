@@ -154,3 +154,89 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         run: docker build -f backend/Dockerfile -t ellkan:ci .
+
+  # Pendiente #62: la app de escritorio REAL (binario de Tauri + WebView) de
+  # punta a punta por WebDriver (`tauri-driver`), con una carpeta de datos
+  # vacía: primer uso, kit de recuperación, crear una clave, bloquear y
+  # desbloquear (`app-escritorio/e2e/escritorio.e2e.mjs`).
+  e2e-escritorio:
+    name: App de escritorio (e2e, ${{ matrix.so }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - so: windows
+            runner: windows-2025
+          - so: linux
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        with:
+          tool: wasm-pack@0.15.0,tauri-driver@2.2.0
+      - name: Librerías de sistema (Linux)
+        if: matrix.so == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev webkit2gtk-driver xvfb dbus-x11
+      - name: Herramientas de wasm-pack
+        shell: bash
+        run: bash .github/scripts/herramientas-wasm.sh "$RUNNER_TEMP/binaryen"
+      - name: Bindings WASM de ellkan-crypto
+        run: wasm-pack build --target web --out-dir ../../frontend/src/lib/wasm crates/ellkan-crypto
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            frontend/pnpm-lock.yaml
+            extension/pnpm-lock.yaml
+      - name: Dependencias
+        run: |
+          pnpm -C frontend install --frozen-lockfile
+          pnpm -C extension install --frozen-lockfile
+          pnpm -C frontend exec svelte-kit sync
+      - name: Compilar la app (debug, sin instalador)
+        shell: bash
+        run: |
+          node app-escritorio/scripts/preparar-extension.mjs
+          cd app-escritorio/src-tauri
+          node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
+      # El driver de Edge tiene que ser de la MISMA versión que WebView2.
+      - name: msedgedriver (Windows)
+        if: matrix.so == 'windows'
+        shell: pwsh
+        run: |
+          $v = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
+          Write-Host "WebView2 $v"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\edgedriver.zip"
+          Expand-Archive "$env:RUNNER_TEMP\edgedriver.zip" "$env:RUNNER_TEMP\edgedriver" -Force
+      - name: Prueba de punta a punta (Windows)
+        if: matrix.so == 'windows'
+        shell: pwsh
+        run: |
+          $env:APPDATA = "$env:RUNNER_TEMP\e2e-datos"
+          $env:ELLKAN_CONFIG_DIR = "$env:RUNNER_TEMP\e2e-config"
+          New-Item -ItemType Directory -Force $env:APPDATA, $env:ELLKAN_CONFIG_DIR | Out-Null
+          $driver = Start-Process tauri-driver -ArgumentList '--native-driver', "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" -PassThru -NoNewWindow
+          Start-Sleep 3
+          $env:ELLKAN_E2E_APP = "$PWD\target\debug\ellkan-desktop.exe"
+          node app-escritorio/e2e/escritorio.e2e.mjs
+          $codigo = $LASTEXITCODE
+          Stop-Process $driver -Force -ErrorAction SilentlyContinue
+          exit $codigo
+      - name: Prueba de punta a punta (Linux, Xvfb)
+        if: matrix.so == 'linux'
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/e2e-datos" ELLKAN_CONFIG_DIR="$RUNNER_TEMP/e2e-config"
+          mkdir -p "$XDG_DATA_HOME" "$ELLKAN_CONFIG_DIR"
+          export ELLKAN_E2E_APP="$PWD/target/debug/ellkan-desktop"
+          xvfb-run -a dbus-run-session -- bash -c 'tauri-driver & sleep 3; node app-escritorio/e2e/escritorio.e2e.mjs'

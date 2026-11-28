@@ -9,6 +9,7 @@ pub mod clave_privada;
 pub mod claves;
 pub mod comparacion;
 pub mod derivacion;
+pub mod llavero;
 pub mod prf;
 pub mod secretos;
 pub mod sellado;

@@ -12,6 +12,7 @@
 	import { desbloquearConPassphrase } from '#lib/crypto/identity';
 	import { desbloquear as desbloquearLocal, estaActivo } from '#lib/crypto/totp-local';
 	import { clavesDesbloqueadas } from '#lib/state/session';
+	import { bloqueoSinConexion } from '#lib/sync/sinConexion';
 	import { obtenerTokenSeguridad, COLOR_HEX } from '#lib/state/securityToken';
 	import { t } from '#lib/i18n';
 	import { ApiError } from '#lib/api/client';
@@ -69,6 +70,9 @@
 	<div class="panel" use:atraparFoco>
 		<h2 id="bloqueo-titulo">{$t.lockOverlay.titulo}</h2>
 		<p class="hint">{email} {$t.lockOverlay.hint}</p>
+		{#if $bloqueoSinConexion}
+			<p class="error" role="alert">{$t.lockOverlay.sinConexion.replace('{horas}', String($bloqueoSinConexion.horas))}</p>
+		{/if}
 
 		{#if conCodigoLocal}
 			<form onsubmit={conCodigo}>

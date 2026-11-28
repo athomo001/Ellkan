@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update groups set name = $2 where id = $1 and name <> $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "50333d71ac4dc3634984dd97aba4105447e0b8a5f2966e1e03bfee04f91c8a3f"
+}

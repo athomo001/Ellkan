@@ -71,7 +71,7 @@ export interface BovedaDelTitular {
 export async function abrirBovedaDelTitular(id: string, claves: ClavesDesbloqueadas): Promise<BovedaDelTitular> {
 	const wasm = await cargarCrypto();
 	const cruda = await emergenciaApi.boveda(id);
-	const material = wasm.abrir_sellado(claves.x25519Private, base64ABytes(cruda.sealed_material_b64));
+	const material = await claves.llavero.abrirSellado(base64ABytes(cruda.sealed_material_b64));
 	const privadaTitular = material.slice(0, 32);
 	material.fill(0);
 	const recursos: RecursoDelTitular[] = [];
@@ -135,13 +135,14 @@ export async function tomarControlDeLaCuenta(id: string, passphraseNueva: string
 	const wasm = await cargarCrypto();
 	const acceso = (await emergenciaApi.listar()).find((a) => a.id === id);
 	if (!acceso?.sealed_material_b64) throw new Error('acceso no concedido');
-	const material = wasm.abrir_sellado(claves.x25519Private, base64ABytes(acceso.sealed_material_b64));
+	const material = await claves.llavero.abrirSellado(base64ABytes(acceso.sealed_material_b64));
 	const x25519 = material.slice(0, 32);
 	const ed25519 = material.slice(32, 64);
 	material.fill(0);
 	try {
 		const email = acceso.granter.email;
-		const blob = await sellarNuevo(passphraseNueva, x25519, ed25519, email);
+		// #49: AAD = `user_id` del titular.
+		const blob = await sellarNuevo(passphraseNueva, x25519, ed25519, email, { userId: acceso.granter_id });
 		const prueba = await pruebaDePosesion(api.post, email, ed25519, blob);
 		await emergenciaApi.takeover(id, { ...camposDelBlob(blob), ...prueba });
 	} finally {

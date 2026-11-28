@@ -12,6 +12,7 @@ import { VaultController } from './controllers/vault-controller';
 import { AutofillController } from './controllers/autofill-controller';
 import { LockService } from './services/lock-service';
 import { appEscritorioDisponible } from './transporte';
+import { abrirApp, conectarConApp, estadoApp } from './services/modo-app';
 import { hrefDelRemitente, revelarSiCorrespondeALaPagina, rutaPermitida } from './rutas-permitidas';
 
 type Handler = (payload: unknown) => Promise<unknown>;
@@ -22,6 +23,10 @@ const rutas: Record<string, Handler> = {
 	PING: () => SesionController.ping(),
 	// F-56: ¿está la app de escritorio de este equipo (native messaging)?
 	APP_ESCRITORIO_DISPONIBLE: () => appEscritorioDisponible(),
+	// F-56 fase 2 (#63): emparejar con la app (cliente delgado) y su estado.
+	APP_ESTADO: () => estadoApp(),
+	APP_CONECTAR: () => conectarConApp(),
+	APP_ABRIR: () => abrirApp(),
 	AUTH_LOGIN: (payload) => AuthController.login(payload),
 	AUTH_VERIFICAR_DISPOSITIVO: (payload) => AuthController.verificarDispositivo(payload),
 	AUTH_VERIFICAR_MFA: (payload) => AuthController.verificarMfa(payload),

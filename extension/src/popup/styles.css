@@ -255,6 +255,7 @@ button {
 }
 
 button[type='submit'],
+.boton-primario,
 #boton-copiar-cerrar-generador {
 	background: linear-gradient(90deg, var(--ellkan-teal-cta), var(--ellkan-dorado));
 }
@@ -978,4 +979,19 @@ button[type='submit']:disabled {
 	font-size: 0.75rem;
 	color: var(--ellkan-texto-secundario);
 	text-decoration: underline;
+}
+
+/* F-56 fase 2 (#63): pantalla «Ellkan de escritorio está bloqueado». */
+#vista-app-bloqueada {
+	display: flex;
+	flex-direction: column;
+}
+#vista-app-bloqueada.oculto {
+	display: none;
+}
+.boton-enlace {
+	background: none;
+	color: var(--ellkan-texto-secundario, inherit);
+	text-decoration: underline;
+	font-weight: 400;
 }

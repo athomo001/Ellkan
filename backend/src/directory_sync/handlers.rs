@@ -55,6 +55,7 @@ fn a_response(c: DirectorySyncConfig) -> ConfigResponse {
         poll_interval_seconds: c.poll_interval_seconds,
         max_deactivations_per_run: c.max_deactivations_per_run,
         last_auto_sync_error: c.last_auto_sync_error,
+        group_sources: c.group_sources,
     }
 }
 
@@ -82,6 +83,9 @@ pub async fn actualizar_config(
                 req.max_deactivations_per_run.map(|t| if t == 0 { None } else { Some(t) }),
             )
             .await?;
+    }
+    if let Some(fuentes) = req.group_sources {
+        servicio.actualizar_fuentes_grupos(fuentes).await?;
     }
     let c = servicio
         .actualizar_config(

@@ -19,6 +19,7 @@
 import { get } from 'svelte/store';
 import { api, ApiError } from '#lib/api/client';
 import { cargarCrypto } from '#lib/crypto/wasm';
+import { crearLlavero } from '#lib/crypto/llavero';
 import { bytesABase64, base64ABytes } from '#lib/crypto/b64';
 import { uuidABytes } from '#lib/crypto/uuid';
 import { iniciarSesion } from '#lib/crypto/identity';
@@ -83,9 +84,10 @@ export async function unirConCuentaDelServidor(
 	// diferir en mayúsculas del local; la identidad adoptada usa el del servidor.
 	const emailServidor = remota.email;
 	const abierta = remota.abierta;
+	// #64: llavero temporal para diagnosticar contra el servidor. Con copias:
+	// `abierta` se sigue usando para re-sellar más abajo.
 	const clavesServidor: ClavesDesbloqueadas = {
-		x25519Private: abierta.x25519Private,
-		ed25519Private: abierta.ed25519Private,
+		llavero: await crearLlavero(abierta.x25519Private.slice(), abierta.ed25519Private.slice()),
 		x25519Public: wasm.clave_publica_x25519_de(abierta.x25519Private),
 		ed25519Public: wasm.clave_publica_ed25519_de(abierta.ed25519Private)
 	};
@@ -144,7 +146,7 @@ export async function unirConCuentaDelServidor(
 			throw err;
 		}
 		const creador = r.created_by ?? userIdLocal;
-		const dekLocal = wasm.abrir_sellado(clavesLocales.x25519Private, base64ABytes(secreto.sealed_dek_b64));
+		const dekLocal = await clavesLocales.llavero.abrirSellado(base64ABytes(secreto.sealed_dek_b64));
 		const metadata = wasm.descifrar_aead(dekLocal, base64ABytes(r.metadata_nonce_b64), base64ABytes(r.metadata_ciphertext_b64), aad(r.id, creador));
 		const contenido = wasm.descifrar_aead(dekLocal, base64ABytes(secreto.secret_nonce_b64), base64ABytes(secreto.secret_ciphertext_b64), aad(r.id, creador));
 

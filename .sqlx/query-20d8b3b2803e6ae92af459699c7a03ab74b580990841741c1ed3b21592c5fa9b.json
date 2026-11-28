@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update organizations set offline_max_hours = $1 where id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "20d8b3b2803e6ae92af459699c7a03ab74b580990841741c1ed3b21592c5fa9b"
+}

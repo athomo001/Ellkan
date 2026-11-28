@@ -7,6 +7,8 @@
 // sujeto a CORS (a diferencia de un content script, que hereda el origen
 // de la página) — no hace falta ningún cambio en el backend para esto.
 
+import { desconectarDeApp, enModoApp, estadoApp } from './modo-app';
+import { URL_APP_ESCRITORIO } from '../transporte';
 import { cargarCrypto } from '../wasm';
 import { bytesABase64, base64ABytes } from '../../../../frontend/src/lib/crypto/b64';
 import { deviceTokenHashB64, borrarTokenDeDispositivo } from '../storage/device-storage';
@@ -19,6 +21,11 @@ import { BrowserApi } from '../../browser-api';
 
 function aadClavePrivada(email: string): Uint8Array {
 	return new TextEncoder().encode(email);
+}
+
+/** #49: AAD de los blobs nuevos (mismo formato que `frontend/src/lib/crypto/desbloqueo.ts::aadDeUsuario`). */
+function aadDeUsuario(userId: string): Uint8Array {
+	return new TextEncoder().encode(`ellkan:user:${userId.toLowerCase()}`);
 }
 
 interface ErrorApi {
@@ -102,6 +109,7 @@ export const AuthService = {
 		// CLI en su próximo login (la extensión sólo desbloquea).
 		const pre = await post<{
 			email?: string;
+			user_id?: string;
 			kdf_salt_b64: string;
 			kdf_params: { m_cost_kib: number; t_cost: number; p_cost: number };
 			auth_key_required: boolean;
@@ -115,6 +123,7 @@ export const AuthService = {
 
 		let material: {
 			email?: string;
+			user_id?: string;
 			encrypted_private_key_blob_b64: string;
 			private_key_nonce_b64: string;
 		};
@@ -130,14 +139,25 @@ export const AuthService = {
 		// servidor anterior no lo manda.
 		email = material.email ?? pre.email ?? email.trim();
 
-		let abierta: ReturnType<typeof wasm.abrir_clave_privada>;
-		try {
-			abierta = wasm.abrir_clave_privada(
+		// #49: primero el AAD nuevo (`user_id`), después el viejo (correo). Si
+		// se entró por nombre de usuario, `email` es el nombre (el servidor no
+		// revela el correo); el servidor acepta las dos cosas en el resto.
+		const userId = material.user_id ?? pre.user_id;
+		const abrirCon = (aad: Uint8Array) =>
+			wasm.abrir_clave_privada(
 				claveEnvoltura,
 				base64ABytes(material.private_key_nonce_b64),
 				base64ABytes(material.encrypted_private_key_blob_b64),
-				aadClavePrivada(email)
+				aad
 			);
+		let abierta: ReturnType<typeof wasm.abrir_clave_privada>;
+		try {
+			try {
+				if (!userId) throw new Error('sin user_id');
+				abierta = abrirCon(aadDeUsuario(userId));
+			} catch {
+				abierta = abrirCon(aadClavePrivada(email));
+			}
 		} finally {
 			claveEnvoltura.fill(0);
 		}
@@ -250,6 +270,17 @@ export const AuthService = {
 	},
 
 	async estadoSesion(): Promise<EstadoSesionActual | null> {
+		// F-56 fase 2 (#63): emparejada con la app, la sesión es la de la app:
+		// vale mientras la app esté desbloqueada (desbloqueo compartido).
+		if (await enModoApp()) {
+			try {
+				const e = await estadoApp();
+				if (e.bloqueada) return null;
+				return { sessionId: 'app', email: e.email ?? '', serverUrl: URL_APP_ESCRITORIO };
+			} catch {
+				return null;
+			}
+		}
 		const sessionId = await SesionStorage.leer('session_id');
 		const email = await SesionStorage.leer('email');
 		const serverUrl = await SesionStorage.leer('server_url');
@@ -305,6 +336,10 @@ export const AuthService = {
 	 * dispositivo/MFA real, porque el dispositivo ya no es "conocido".
 	 */
 	async logout(): Promise<void> {
+		if (await enModoApp()) {
+			await desconectarDeApp();
+			return;
+		}
 		const sesion = await AuthService.estadoSesion();
 		if (sesion) {
 			try {

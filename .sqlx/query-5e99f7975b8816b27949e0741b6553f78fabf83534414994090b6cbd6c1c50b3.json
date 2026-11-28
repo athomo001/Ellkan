@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update directory_sync_config set group_sources = $1 where organization_id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5e99f7975b8816b27949e0741b6553f78fabf83534414994090b6cbd6c1c50b3"
+}

@@ -22,6 +22,10 @@ Registro de cambios de Ellkan. Formato basado en [Keep a Changelog](https://keep
 - **Sincronización automática con el directorio y freno de bajas masivas:** se puede prender en Admin → Directorio para que el servidor sincronice solo (por defecto cada minuto). Si una corrida —automática o manual— va a desactivar más cuentas que el máximo (por defecto el 10 % de las gestionadas, mínimo 5) o el directorio devuelve 0 usuarios, no se aplica nada y queda en la auditoría; un admin lo revisa en el dry-run y lo confirma con «Aplicar igual». Protege de un base DN mal escrito o un directorio caído que devuelve vacío.
 - **Reporte «Secretos a rotar»** (Admin → Reportes): las contraseñas que cuentas ya desactivadas pudieron ver y siguen pudiendo descifrar, con sus dueños y las de infraestructura y tokens marcadas como prioridad alta. Con cifrado de extremo a extremo, quitar el acceso no borra lo que alguien ya leyó: hay que cambiarlas.
 
+- **Las claves privadas ya no quedan sueltas en la memoria del navegador ni de la app:** mientras la bóveda está abierta viven en un «llavero» que sólo hace operaciones (abrir, firmar) y se borra al bloquear. En la app de escritorio de Windows, además, en memoria que no va al disco y cifrada mientras no se usa.
+- **Uso sin conexión con límite:** una organización puede fijar cada cuántas horas, como máximo, la app de escritorio vinculada tiene que comprobar la cuenta con el servidor (Admin → Políticas → Uso sin conexión). Pasado ese plazo sin conexión, la app no abre la bóveda local hasta reconectarse: la copia de alguien dado de baja deja de abrirse sola.
+- **Grupos desde varias fuentes del directorio:** grupos de AD, departamento y unidad organizativa a la vez, con prefijo y filtros. Cada grupo queda atado al objeto del directorio, así que un renombre allá renombra el mismo grupo acá sin perder permisos. Quien entra a un grupo que ya comparte contraseñas queda pendiente y el navegador de un manager del grupo le completa el acceso solo.
+
 ### Dependencias
 
 - La web importa su código interno con `#lib` (subpath imports de `package.json`) en vez del alias `$lib`, que SvelteKit 3 marcó como obsoleto. Sin cambios visibles.
@@ -29,12 +33,17 @@ Registro de cambios de Ellkan. Formato basado en [Keep a Changelog](https://keep
 
 ### Instalación
 
+- **Cada merge a `main` publica una Release:** si la versión del repo ya estaba publicada, se usa el siguiente número de parche (antes no se publicaba nada).
 - **Linux: paquete `.rpm`** (Fedora, openSUSE, RHEL) en cada Release, junto al `.deb` y el AppImage.
 - **El servidor ya no queda caído en Windows cuando Docker Desktop se reinicia solo** (por ejemplo al despertar del Ahorro de recursos): `ellkan` quedaba en `Restarting` con `Permission denied` al leer sus secretos y sólo se destrababa recreando el contenedor. Ahora el servicio `ellkan-secretos` copia los secretos a un volumen de Docker en cada `docker compose up` (sin red, sistema de archivos de sólo lectura y una sola capacidad), y el servidor los lee de ahí. Si cambiás un archivo de `secrets/`, corré `docker compose up -d`.
 
 ### App de escritorio
 
-- **macOS y Safari (vista previa, sin firmar):** un workflow nuevo compila la app para Mac con Apple Silicon (`.dmg`) y la extensión de Safari en GitHub Actions. Todavía no van en las Releases. En Mac, las contraseñas que la app guarda en el llavero usan el Keychain del sistema.
+- **Terminal: agente SSH, `ellkan-cli run/env` y git** (se activa en Ajustes → Escritorio): `ssh`, `git` y `scp` usan las claves SSH guardadas en la bóveda sin que toquen el disco; `ellkan-cli run --env DB_PASS=MiBase -- ./deploy.sh` pasa campos de una clave sólo a ese comando; `ellkan-cli git-credential` da la credencial HTTPS del sitio. Todo sólo con la bóveda desbloqueada. Los recursos SSH ganan el campo «Clave privada SSH».
+- Pruebas automáticas de la app real (Windows y Linux) en el CI: primer uso, kit de recuperación, crear una clave, bloquear y desbloquear.
+- **Linux:** el llavero del sistema ahora guarda de verdad (GNOME Keyring, KWallet); la bóveda se bloquea al bloquear la pantalla; funcionan el inicio con la sesión y los enlaces `ellkan://`; en un escritorio sin bandeja la ventana se minimiza en vez de desaparecer. «Conectar» busca todas las terminales instaladas y deja elegir cuál usar en Ajustes → Escritorio, que también muestra qué funciones ofrece ese escritorio.
+- **La extensión usa la app como cerebro:** con la app abierta, la extensión se conecta sola (sin escribir servidor ni contraseña) y le pide a la app las claves para autocompletar; no guarda claves ni copia de la bóveda. Si la app está bloqueada, la extensión no ofrece nada y muestra «Abrir Ellkan». Sin la app, la extensión funciona como antes.
+- **macOS y Safari (vista previa, sin firmar):** cada Release trae la app para Mac con Apple Silicon (`.dmg`) y la extensión de Safari, compiladas en GitHub Actions junto con el resto. La app de Mac también se actualiza sola. En Mac, las contraseñas que la app guarda en el llavero usan el Keychain del sistema.
 - **Actualizaciones automáticas firmadas:** la app avisa cuando hay una versión nueva (un minuto después de abrirla) y se instala desde Ajustes → Escritorio → Actualizaciones con «Instalar y reiniciar». Cada paquete viene firmado y la app verifica la firma antes de instalar: un paquete alterado o sin firma se rechaza. Antes de migrar la base, la bóveda se respalda sola. En modo portable no se actualiza sola (se baja el ZIP nuevo).
 
 ### Sincronización
@@ -45,6 +54,7 @@ Registro de cambios de Ellkan. Formato basado en [Keep a Changelog](https://keep
 
 ### Extensión y web
 
+- **Se puede entrar con el correo o con un nombre de usuario** (web, extensión, app vinculada y CLI). El nombre es opcional y se elige en Ajustes → Perfil. Quien prueba un nombre no se entera del correo ni de si la cuenta existe. La clave privada pasa a quedar atada al identificador interno de la cuenta en vez del correo: se adapta sola en el siguiente inicio de sesión, con la misma contraseña y sin cerrar otras sesiones.
 - **Acceso de emergencia: el contacto ya puede abrir la bóveda del titular.** Con el acceso concedido, «Ver bóveda» muestra las contraseñas propias del titular en sólo lectura (ver y copiar, ni editar ni compartir), descifradas en el navegador con las claves que el titular le confió. Con nivel «acceso total», el contacto puede además fijarle una frase de contraseña nueva a la cuenta del titular (se cierran todas sus sesiones). Cada apertura y cada cambio quedan en la auditoría.
 - Promesas sin manejar en el popup y en el cliente de puertos, campo de búsqueda sin etiqueta, encabezados vacíos y `autofocus` reemplazado por foco al mostrar cada vista. Un carácter NUL escrito tal cual en la detección de campos impedía analizar ese archivo.
 

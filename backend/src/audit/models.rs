@@ -113,6 +113,8 @@ pub enum AuditEventType {
     DirectorySyncApplied,
     /// spec/15 §2.5 (#53): corrida abortada por bajas masivas.
     DirectorySyncAbortedMassDeactivation,
+    /// spec/15 §7 (#56): cambió el TTL sin conexión.
+    OfflinePolicyUpdated,
     /// F-26: creación de un external share (`POST /external-shares`).
     ExternalShareCreated,
     /// F-26: acceso exitoso al contenido (`GET /external-shares/{id}` sin
@@ -247,6 +249,7 @@ impl AuditEventType {
             AuditEventType::DirectorySyncDryRun => "directory_sync.dry_run",
             AuditEventType::DirectorySyncApplied => "directory_sync.applied",
             AuditEventType::DirectorySyncAbortedMassDeactivation => "directory_sync.aborted_mass_deactivation",
+            AuditEventType::OfflinePolicyUpdated => "offline_policy.updated",
             AuditEventType::ExternalShareCreated => "external_share.created",
             AuditEventType::ExternalShareAccessed => "external_share.accessed",
             AuditEventType::ExternalShareRevoked => "external_share.revoked",
@@ -355,6 +358,7 @@ impl AuditEventType {
             "directory_sync.dry_run" => AuditEventType::DirectorySyncDryRun,
             "directory_sync.applied" => AuditEventType::DirectorySyncApplied,
             "directory_sync.aborted_mass_deactivation" => AuditEventType::DirectorySyncAbortedMassDeactivation,
+            "offline_policy.updated" => AuditEventType::OfflinePolicyUpdated,
             "external_share.created" => AuditEventType::ExternalShareCreated,
             "external_share.accessed" => AuditEventType::ExternalShareAccessed,
             "external_share.revoked" => AuditEventType::ExternalShareRevoked,

@@ -5,11 +5,21 @@ use std::path::PathBuf;
 use tauri::Manager;
 use zeroize::Zeroizing;
 
+mod actualizador;
 #[cfg(windows)]
 mod canal_extension;
+#[cfg(target_os = "linux")]
+mod linux;
+mod llavero;
+
+/// Las pruebas que tocan el llavero de Windows (aquí y en `sistema.rs`) se
+/// pisan si corren en paralelo: una borra por prefijo lo que la otra guardó.
+#[cfg(test)]
+pub(crate) static CANDADO_PRUEBAS_LLAVERO: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod portable;
-mod actualizador;
+mod puente_extension;
 mod sistema;
+mod terminal;
 #[cfg(windows)]
 #[doc(hidden)]
 pub mod tuberia;
@@ -328,7 +338,17 @@ async fn preparar_backend_local()
   };
   #[cfg(not(windows))]
   let tuberia_extension: Option<String> = None;
-  ellkan_backend::desktop::escribir_desktop_json(puerto, VERSION_APP, tuberia_extension.as_deref())?;
+  // F-55 (#65): agente SSH y canal de la CLI (contestan sólo si el usuario
+  // activó la integración con la terminal).
+  terminal::iniciar();
+  let rutas_terminal = terminal::rutas();
+  ellkan_backend::desktop::escribir_desktop_json(
+    puerto,
+    VERSION_APP,
+    tuberia_extension.as_deref(),
+    rutas_terminal.cli.as_deref(),
+    rutas_terminal.agente_ssh.as_deref(),
+  )?;
 
   // Si el puerto fijo no se pudo usar se devuelve por qué (ocupado o
   // reservado por Windows) para avisarle al usuario (F-52), no fallar en silencio.
@@ -526,8 +546,11 @@ fn conectar_recurso(
   secreto: String,
   titulo: Option<String>,
   en_pestanas: Option<bool>,
+  terminal: Option<String>,
 ) -> Result<(), String> {
   use ellkan_backend::desktop::conectar::{Inyeccion, Ventana, planificar};
+  // Elegir terminal es de Linux; en Windows manda Windows Terminal (o la consola).
+  let _ = terminal;
 
   let secreto = Zeroizing::new(secreto);
   let plan = planificar(&tipo, usuario.as_deref(), &host, puerto)?;
@@ -612,9 +635,51 @@ fn conectar_recurso(
   secreto: String,
   titulo: Option<String>,
   en_pestanas: Option<bool>,
+  terminal: Option<String>,
 ) -> Result<(), String> {
-  let _ = (tipo, usuario, host, puerto, secreto, titulo, en_pestanas);
-  Err("Conectar (F-49) todavía sólo está implementado en Windows".to_string())
+  let _ = en_pestanas;
+  #[cfg(target_os = "linux")]
+  {
+    let titulo = titulo.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| format!("{tipo} {host}"));
+    linux::conectar(&tipo, usuario.as_deref(), &host, puerto, Zeroizing::new(secreto), &titulo, terminal.as_deref())
+  }
+  #[cfg(not(target_os = "linux"))]
+  {
+    let _ = (tipo, usuario, host, puerto, titulo, terminal, Zeroizing::new(secreto));
+    Err("Conectar (F-49) todavía no está implementado en este sistema".to_string())
+  }
+}
+
+/// Linux: las terminales instaladas, para que el usuario elija cuál usa
+/// «Conectar» (cada una con su propia sintaxis, ver `linux::TERMINALES`).
+/// Fuera de Linux, vacía.
+#[tauri::command]
+fn terminales_instaladas() -> serde_json::Value {
+  #[cfg(target_os = "linux")]
+  {
+    serde_json::to_value(linux::terminales_instaladas()).unwrap_or_default()
+  }
+  #[cfg(not(target_os = "linux"))]
+  {
+    serde_json::json!([])
+  }
+}
+
+/// #67: qué ofrece el escritorio donde corre la app (Ajustes lo muestra). En
+/// Windows está todo; en Linux depende del escritorio (`linux::capacidades`).
+#[tauri::command]
+async fn capacidades_escritorio() -> serde_json::Value {
+  #[cfg(target_os = "linux")]
+  {
+    serde_json::to_value(linux::capacidades().await).unwrap_or_default()
+  }
+  #[cfg(not(target_os = "linux"))]
+  {
+    serde_json::json!({
+      "sesion": std::env::consts::OS, "escritorio": std::env::consts::OS, "bandeja": true, "atajo_global": true,
+      "llavero": true, "terminal": null, "tema_oscuro": null
+    })
+  }
 }
 
 /// Pendiente #78: ¿hay Windows Terminal? Sin él, «Conectar» abre una consola
@@ -1057,7 +1122,21 @@ fn vigilar_bloqueo_de_pantalla(app: &tauri::AppHandle) {
   }
 }
 
-#[cfg(not(windows))]
+/// #69: en Linux, logind y el salvapantallas avisan por D-Bus (`linux.rs`).
+#[cfg(target_os = "linux")]
+fn vigilar_bloqueo_de_pantalla(app: &tauri::AppHandle) {
+  let app = app.clone();
+  linux::vigilar_bloqueo(move || {
+    let activo = ellkan_backend::desktop::cargar_config(&datadir())
+      .map(|c| c.bloquear_con_pantalla_efectivo())
+      .unwrap_or(true);
+    if activo && let Some(ventana) = app.get_webview_window("main") {
+      let _ = ventana.emit("bloquear-boveda", ());
+    }
+  });
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn vigilar_bloqueo_de_pantalla(_app: &tauri::AppHandle) {}
 
 /// Linux: el caché de WebKitGTK viene pensado para un navegador (páginas
@@ -1081,7 +1160,14 @@ fn ajustar_webview_linux(app: &tauri::AppHandle) {
 fn ajustar_webview_linux(_app: &tauri::AppHandle) {}
 
 /// Esconde la ventana (queda la bandeja) y le pide a WebView2 que suelte memoria.
+/// #68: en un escritorio Linux sin bandeja (sin StatusNotifier) esconderla la
+/// dejaría inalcanzable: ahí se minimiza a la barra de tareas.
 fn esconder_ventana(ventana: &tauri::WebviewWindow) {
+  #[cfg(target_os = "linux")]
+  if !linux::hay_bandeja() {
+    let _ = ventana.minimize();
+    return;
+  }
   let _ = ventana.hide();
   memoria_baja(ventana, true);
 }
@@ -1264,6 +1350,17 @@ pub fn run() {
     // e `instalar_actualizacion` (sin permisos del plugin para la WebView).
     .plugin(tauri_plugin_updater::Builder::new().build())
     .invoke_handler(tauri::generate_handler![
+      llavero::llavero_cargar,
+      llavero::llavero_abrir_sellado,
+      llavero::llavero_firmar,
+      llavero::llavero_firmar_reemplazo,
+      llavero::llavero_exportar,
+      llavero::llavero_cerrar,
+      puente_extension::responder_boveda_extension,
+      capacidades_escritorio,
+      terminales_instaladas,
+      terminal::estado_terminal,
+      terminal::configurar_terminal,
       actualizador::buscar_actualizacion,
       actualizador::instalar_actualizacion,
       registrar_desde_web,
@@ -1342,6 +1439,11 @@ pub fn run() {
       }
     })
     .setup(|app| {
+      // F-56 fase 2 (#63): el puente de la extensión contesta desde la ventana.
+      puente_extension::fijar_app(app.handle().clone());
+      // #68: ¿hay bandeja en este escritorio Linux? (se consulta una vez).
+      #[cfg(target_os = "linux")]
+      linux::detectar_bandeja();
       // Log a archivo (`Ellkan.log` en la carpeta de logs de la app), con
       // rotación: hasta `LOG_MAX_BYTES` por archivo y los `LOG_ARCHIVOS_VIEJOS`
       // anteriores; lo más viejo se borra solo, nunca pasa de ~20 MB.
@@ -1533,6 +1635,7 @@ mod pruebas_llavero {
 
   #[test]
   fn la_clave_de_envoltura_se_guarda_se_recupera_y_se_borra_de_verdad() {
+    let _candado = super::CANDADO_PRUEBAS_LLAVERO.lock().unwrap_or_else(|e| e.into_inner());
     let id = format!("prueba-{}", std::process::id());
     assert_eq!(recuperar_envoltura_llavero(id.clone()).unwrap(), None, "al principio no hay nada");
 

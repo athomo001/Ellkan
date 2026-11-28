@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into group_members (group_id, user_id, is_admin, status)\n               values ($1, $2, false,\n                 case when exists (select 1 from permissions\n                                    where grantee_type = 'group' and grantee_id = $1 and subject_type = 'resource')\n                      then 'pending_envelopes' else 'active' end)\n               on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9a1ff17cc5cbff2fc90ee9ff9dcffd319869fcc9bf5a5fb2b07b17cab3a71bf8"
+}

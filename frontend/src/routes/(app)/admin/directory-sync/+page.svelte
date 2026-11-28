@@ -4,7 +4,7 @@
 	import Card from '#lib/components/Card.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import TextField from '#lib/components/TextField.svelte';
-	import { directorySyncApi, type ResultadoSync } from '#lib/api/admin';
+	import { directorySyncApi, type ResultadoSync, type FuenteGrupos } from '#lib/api/admin';
 	import { t } from '#lib/i18n';
 	import { ApiError } from '#lib/api/client';
 
@@ -45,6 +45,26 @@
 	let intervaloMinutos = $state(1);
 	let topeBajas = $state(0);
 	let errorAutomatico = $state<string | null>(null);
+	// spec/15 §6 (#54): fuentes de grupos. `allow`/`deny` se editan como texto separado por comas.
+	interface FuenteEditable {
+		kind: FuenteGrupos['kind'];
+		attribute: string;
+		prefix: string;
+		allow: string;
+		deny: string;
+	}
+	let fuentes = $state<FuenteEditable[]>([]);
+	const lista = (t: string) =>
+		t
+			.split(',')
+			.map((x) => x.trim())
+			.filter(Boolean);
+	function agregarFuente() {
+		fuentes = [...fuentes, { kind: 'member_of', attribute: '', prefix: '', allow: '', deny: '' }];
+	}
+	function quitarFuente(i: number) {
+		fuentes = fuentes.filter((_, j) => j !== i);
+	}
 
 	onMount(cargar);
 
@@ -71,6 +91,13 @@
 			intervaloMinutos = Math.max(1, Math.round((c.poll_interval_seconds ?? 60) / 60));
 			topeBajas = c.max_deactivations_per_run ?? 0;
 			errorAutomatico = c.last_auto_sync_error ?? null;
+			fuentes = (c.group_sources ?? []).map((f) => ({
+				kind: f.kind,
+				attribute: f.attribute ?? '',
+				prefix: f.prefix ?? '',
+				allow: f.allow.join(', '),
+				deny: f.deny.join(', ')
+			}));
 		} catch (err) {
 			error = err instanceof ApiError ? err.message : $t.admin.comun.error;
 		} finally {
@@ -105,7 +132,14 @@
 				session_revalidate_seconds: Math.max(60, Math.round(revalidarMinutos * 60)),
 				auto_sync_enabled: autoSync,
 				poll_interval_seconds: Math.max(60, Math.round(intervaloMinutos * 60)),
-				max_deactivations_per_run: Math.max(0, Math.round(topeBajas))
+				max_deactivations_per_run: Math.max(0, Math.round(topeBajas)),
+				group_sources: fuentes.map((f) => ({
+					kind: f.kind,
+					attribute: f.attribute.trim() || null,
+					prefix: f.prefix || null,
+					allow: lista(f.allow),
+					deny: lista(f.deny)
+				}))
 			});
 			bindPassword = '';
 			guardado = true;
@@ -166,11 +200,43 @@
 				<input type="checkbox" bind:checked={syncGroups} /> {$t.admin.directorySync.syncGroups}
 			</label>
 			{#if syncGroups}
-				<TextField
-					label={$t.admin.directorySync.groupMembershipAttribute}
-					bind:value={groupMembershipAttribute}
-					hint={$t.admin.directorySync.groupMembershipAttributeHint}
-				/>
+				{#if fuentes.length === 0}
+					<TextField
+						label={$t.admin.directorySync.groupMembershipAttribute}
+						bind:value={groupMembershipAttribute}
+						hint={$t.admin.directorySync.groupMembershipAttributeHint}
+					/>
+				{/if}
+				<p class="hint">{$t.admin.directorySync.fuentesHint}</p>
+				{#each fuentes as f, i (i)}
+					<fieldset class="fuente">
+						<legend>{$t.admin.directorySync.fuente} {i + 1}</legend>
+						<div class="field">
+							<label for={`fuente-tipo-${i}`}>{$t.admin.directorySync.fuenteTipo}</label>
+							<select id={`fuente-tipo-${i}`} bind:value={f.kind}>
+								<option value="member_of">{$t.admin.directorySync.fuenteMemberOf}</option>
+								<option value="attribute">{$t.admin.directorySync.fuenteAtributo}</option>
+								<option value="ou">{$t.admin.directorySync.fuenteOu}</option>
+							</select>
+						</div>
+						{#if f.kind !== 'ou'}
+							<TextField
+								label={$t.admin.directorySync.fuenteAtributoNombre}
+								bind:value={f.attribute}
+								placeholder={f.kind === 'member_of' ? 'memberOf' : 'department'}
+							/>
+						{/if}
+						<TextField label={$t.admin.directorySync.fuentePrefijo} bind:value={f.prefix} placeholder="Depto - " />
+						<TextField
+							label={$t.admin.directorySync.fuentePermitir}
+							bind:value={f.allow}
+							hint={f.kind === 'member_of' ? $t.admin.directorySync.fuentePermitirMemberOf : $t.admin.directorySync.fuentePermitirHint}
+						/>
+						<TextField label={$t.admin.directorySync.fuenteExcluir} bind:value={f.deny} />
+						<Button variant="ghost" onclick={() => quitarFuente(i)}>{$t.admin.directorySync.fuenteQuitar}</Button>
+					</fieldset>
+				{/each}
+				<Button variant="secondary" onclick={agregarFuente}>{$t.admin.directorySync.fuenteAgregar}</Button>
 			{/if}
 
 			<h3>{$t.admin.directorySync.autoTitulo}</h3>
@@ -266,6 +332,15 @@
 </Card>
 
 <style>
+	.fuente {
+		border: 1px solid var(--border-color);
+		border-radius: var(--radius-md);
+		padding: var(--space-3);
+		margin: 0 0 var(--space-3) 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
 	h1 {
 		margin: 0 0 var(--space-6) 0;
 		font-size: var(--text-2xl);

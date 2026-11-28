@@ -25,16 +25,17 @@ import {
 	type MejoraKdfPendiente
 } from './desbloqueo';
 import type { ResultadoAbrir } from './argon2WorkerClient';
+import { crearLlavero, type Llavero } from './llavero';
 
 export type { MaterialClave };
 
-function clavesDe(wasm: Awaited<ReturnType<typeof cargarCrypto>>, abierta: ResultadoAbrir): ClavesDesbloqueadas {
-	return {
-		x25519Private: abierta.x25519Private,
-		ed25519Private: abierta.ed25519Private,
-		x25519Public: wasm.clave_publica_x25519_de(abierta.x25519Private),
-		ed25519Public: wasm.clave_publica_ed25519_de(abierta.ed25519Private)
-	};
+/** #64: arma las claves de la sesión con un `Llavero`. Pone en cero los
+ * arreglos de `abierta`: todo lo que los use (re-sellar) va antes. */
+export async function clavesDe(abierta: ResultadoAbrir): Promise<ClavesDesbloqueadas> {
+	const wasm = await cargarCrypto();
+	const x25519Public = wasm.clave_publica_x25519_de(abierta.x25519Private);
+	const ed25519Public = wasm.clave_publica_ed25519_de(abierta.ed25519Private);
+	return { llavero: await crearLlavero(abierta.x25519Private, abierta.ed25519Private), x25519Public, ed25519Public };
 }
 
 /** QA-03: mejora del sellado preparada en el último login de una cuenta
@@ -44,12 +45,12 @@ let mejoraPendiente: MejoraKdfPendiente | undefined;
 /** QA-03: si el último login fue de una cuenta sellada antes de QA-03, la
  * re-sella ahora (la sesión ya es completa). Nunca tira: si falla, se
  * reintenta en el próximo login. */
-export async function aplicarMejoraKdfPendiente(ed25519Private: Uint8Array | undefined): Promise<void> {
+export async function aplicarMejoraKdfPendiente(llavero: Llavero | undefined): Promise<void> {
 	const mejora = mejoraPendiente;
 	mejoraPendiente = undefined;
-	if (!mejora || !ed25519Private) return;
+	if (!mejora || !llavero) return;
 	try {
-		await aplicarMejoraKdf(api.post, mejora, ed25519Private);
+		await aplicarMejoraKdf(api.post, mejora, llavero);
 	} catch {
 		/* se reintenta en el próximo login */
 	}
@@ -127,8 +128,7 @@ export async function enrolarClaves(email: string, passphrase: string): Promise<
 		...camposDelBlob(blob)
 	});
 	return {
-		x25519Private: identidad.x25519_private,
-		ed25519Private: identidad.ed25519_private,
+		llavero: await crearLlavero(identidad.x25519_private, identidad.ed25519_private),
 		x25519Public: identidad.x25519_public,
 		ed25519Public: identidad.ed25519_public
 	};
@@ -187,15 +187,23 @@ interface ResultadoLogin {
  * `aplicarMejoraKdfPendiente` (la sesión puede no estar completa todavía).
  */
 export async function iniciarSesion(email: string, passphrase: string): Promise<ResultadoLogin> {
-	const wasm = await cargarCrypto();
-
 	const desbloqueado = await abrirMaterial(api.post, email, passphrase);
 	const { abierta, email: emailGuardado } = desbloqueado;
 	mejoraPendiente = await prepararMejoraKdf(desbloqueado, passphrase);
+	// #64: desde acá las privadas sólo viven en el llavero.
+	const claves = await clavesDe(abierta);
+	try {
+		return await completarLogin(email, emailGuardado, claves);
+	} catch (e) {
+		claves.llavero.cerrar();
+		throw e;
+	}
+}
 
+async function completarLogin(email: string, emailGuardado: string, claves: ClavesDesbloqueadas): Promise<ResultadoLogin> {
 	const challenge = await api.post<{ nonce_b64: string }>('/auth/challenge', { email });
 	const nonce = base64ABytes(challenge.nonce_b64);
-	const firma = wasm.firmar(abierta.ed25519Private, nonce);
+	const firma = await claves.llavero.firmar(nonce);
 	const deviceTokenHash = await deviceTokenHashB64();
 
 	const verify = await api.post<{
@@ -209,8 +217,6 @@ export async function iniciarSesion(email: string, passphrase: string): Promise<
 		signature_b64: bytesABase64(firma),
 		device_token_hash_b64: deviceTokenHash
 	});
-
-	const claves = clavesDe(wasm, abierta);
 
 	return {
 		estado: verify.estado as ResultadoLogin['estado'],
@@ -262,7 +268,7 @@ export async function desbloquearConPassphrase(email: string, passphrase: string
 	const d = await abrirMaterial(api.post, email, passphrase);
 	// QA-03: la sesión ya es completa, así que una cuenta vieja se re-sella acá.
 	if (d.legado) await mejorarKdf(api.post, d.email, passphrase, d.abierta).catch(() => {});
-	return clavesDe(wasm, d.abierta);
+	return clavesDe(d.abierta);
 }
 
 /**
@@ -278,8 +284,9 @@ export async function cambiarPassphrase(
 	passphraseActual: string,
 	passphraseNueva: string
 ): Promise<void> {
-	const { abierta, email: emailGuardado } = await abrirMaterial(api.post, email, passphraseActual);
-	const blob = await sellarNuevo(passphraseNueva, abierta.x25519Private, abierta.ed25519Private, emailGuardado);
+	const { abierta, email: emailGuardado, userId } = await abrirMaterial(api.post, email, passphraseActual);
+	// #49: el blob nuevo ya va con el `user_id` como AAD (si el servidor lo da).
+	const blob = await sellarNuevo(passphraseNueva, abierta.x25519Private, abierta.ed25519Private, emailGuardado, { userId });
 	// QA-06: la sesión sola no alcanza para reemplazar el blob.
 	const prueba = await pruebaDePosesion(api.post, email, abierta.ed25519Private, blob);
 	await api.post('/me/change-passphrase', { ...camposDelBlob(blob), ...prueba });

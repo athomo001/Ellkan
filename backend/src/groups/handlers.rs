@@ -167,3 +167,54 @@ pub async fn actualizar_share_exempt(
     let grupo = servicio(&state).actualizar_share_exempt(admin.user_id, group_id, req.exempt).await?;
     Ok(Json(a_response(grupo)))
 }
+
+#[derive(serde::Serialize)]
+pub struct MiembroPendienteResponse {
+    pub group_id: Uuid,
+    pub group_name: String,
+    pub user_id: Uuid,
+    pub email: String,
+    pub public_key_x25519_b64: String,
+    pub resource_ids: Vec<Uuid>,
+}
+
+/// spec/15 §6.2 (#54): `GET /groups/pending-members`.
+pub async fn pendientes(State(state): State<AppState>, auth: AuthenticatedUser) -> Result<Json<Vec<MiembroPendienteResponse>>, ApiError> {
+    let filas = servicio(&state).pendientes(auth.user_id).await?;
+    Ok(Json(
+        filas
+            .into_iter()
+            .map(|p| MiembroPendienteResponse {
+                group_id: p.group_id,
+                group_name: p.group_name,
+                user_id: p.user_id,
+                email: p.email,
+                public_key_x25519_b64: crate::b64::encode(&p.public_key_x25519),
+                resource_ids: p.resource_ids,
+            })
+            .collect(),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+pub struct CompletarPendienteRequest {
+    pub envelopes: Vec<super::dto::EnvelopeDto>,
+}
+
+/// #54: `POST /groups/{id}/members/{user_id}/envelopes`.
+pub async fn completar_pendiente(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path((group_id, user_id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<CompletarPendienteRequest>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let mut envelopes = Vec::with_capacity(req.envelopes.len());
+    for e in req.envelopes {
+        let sealed_dek = validacion::b64_exacto(&e.sealed_dek_b64, "sealed_dek_b64", validacion::LARGO_CLAVE_SELLADA)?;
+        let secret_ciphertext = validacion::b64_acotado(&e.secret_ciphertext_b64, "secret_ciphertext_b64", validacion::MAX_SECRETO)?;
+        let secret_nonce = validacion::b64_exacto(&e.secret_nonce_b64, "secret_nonce_b64", validacion::LARGO_NONCE)?;
+        envelopes.push(EnvelopeParaMiembroNuevo { resource_id: e.resource_id, sealed_dek, secret_ciphertext, secret_nonce });
+    }
+    servicio(&state).completar_pendiente(auth.user_id, group_id, user_id, envelopes).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select offline_max_hours from organizations where id = 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "offline_max_hours",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "offline_max_hours"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "e0aad7fbcdcc80a829e10eb7993aa3df460be14bea14fc71b6b5f767d59816b7"
+}

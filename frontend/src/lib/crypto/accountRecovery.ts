@@ -8,6 +8,7 @@
 // nunca una DEK de recurso. Cero criptografía nueva del lado WASM.
 
 import { cargarCrypto } from './wasm';
+import type { Llavero } from './llavero';
 import { bytesABase64, base64ABytes } from './b64';
 import type { ClavesDesbloqueadas } from '#lib/state/session';
 import { sellarNuevo, type BlobClaveNueva } from './desbloqueo';
@@ -21,14 +22,17 @@ import type { MaterialParaCustodio, SobreCustodio } from '#lib/api/admin';
  * para sellar contra la pública del kit en vez de la de la org. */
 export async function sellarMaterialParaOrg(orgPublicKeyB64: string, claves: ClavesDesbloqueadas): Promise<string> {
 	const wasm = await cargarCrypto();
-	const material = new Uint8Array(64);
-	material.set(claves.x25519Private, 0);
-	material.set(claves.ed25519Private, 32);
-	try {
-		return bytesABase64(wasm.sellar_para(base64ABytes(orgPublicKeyB64), material));
-	} finally {
-		material.fill(0);
-	}
+	// #64: las privadas salen del llavero sólo para este sellado.
+	return claves.llavero.conPrivadas((x25519, ed25519) => {
+		const material = new Uint8Array(64);
+		material.set(x25519, 0);
+		material.set(ed25519, 32);
+		try {
+			return bytesABase64(wasm.sellar_para(base64ABytes(orgPublicKeyB64), material));
+		} finally {
+			material.fill(0);
+		}
+	});
 }
 
 /** F-16: habilita (o re-sella, tras una rotación) el escrow propio contra la
@@ -65,9 +69,9 @@ export async function generarClaveOrg(
 
 /** QA-09: un custodio abre su copia de la clave vigente y se la sella a
  * otro admin. */
-export async function sellarParaCustodio(miSobreB64: string, miX25519Private: Uint8Array, publicaCustodioB64: string): Promise<string> {
+export async function sellarParaCustodio(miSobreB64: string, llavero: Llavero, publicaCustodioB64: string): Promise<string> {
 	const wasm = await cargarCrypto();
-	const privadaOrg = wasm.abrir_sellado(miX25519Private, base64ABytes(miSobreB64));
+	const privadaOrg = await llavero.abrirSellado(base64ABytes(miSobreB64));
 	try {
 		return bytesABase64(wasm.sellar_para(base64ABytes(publicaCustodioB64), privadaOrg));
 	} finally {
@@ -77,9 +81,9 @@ export async function sellarParaCustodio(miSobreB64: string, miX25519Private: Ui
 
 /** QA-09: re-sella el escrow de una solicitud aprobada para la clave
  * efímera del solicitante — lo que antes hacía el servidor. */
-export async function resellarComoCustodio(m: MaterialParaCustodio, miX25519Private: Uint8Array): Promise<string> {
+export async function resellarComoCustodio(m: MaterialParaCustodio, llavero: Llavero): Promise<string> {
 	const wasm = await cargarCrypto();
-	const privadaOrg = wasm.abrir_sellado(miX25519Private, base64ABytes(m.envelope_b64));
+	const privadaOrg = await llavero.abrirSellado(base64ABytes(m.envelope_b64));
 	let material: Uint8Array | undefined;
 	try {
 		material = wasm.abrir_sellado(privadaOrg, base64ABytes(m.sealed_private_key_for_org_b64));

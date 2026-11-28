@@ -72,7 +72,7 @@
 		const claves = get(clavesDesbloqueadas);
 		if (!claves) throw new Error(get(t).admin.politicaRecovery.custodiaClavesBloqueadas);
 		const material = await accountRecoveryAdminApi.materialParaCustodio(id);
-		const sellado = await resellarComoCustodio(material, claves.x25519Private);
+		const sellado = await resellarComoCustodio(material, claves.llavero);
 		await accountRecoveryAdminApi.ejecutar(id, sellado);
 	}
 
@@ -175,7 +175,7 @@
 		return operarCustodia(c.user_id, async () => {
 			const claves = get(clavesDesbloqueadas);
 			if (!claves || !custodia?.current || !custodia.my_envelope_b64) return;
-			const sellado = await sellarParaCustodio(custodia.my_envelope_b64, claves.x25519Private, c.public_key_x25519_b64);
+			const sellado = await sellarParaCustodio(custodia.my_envelope_b64, claves.llavero, c.public_key_x25519_b64);
 			await custodiaRecoveryApi.agregarCustodio(custodia.current.id, { admin_id: c.user_id, sealed_private_key_b64: sellado });
 		});
 	}

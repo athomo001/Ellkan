@@ -37,6 +37,51 @@ pub struct DirectorySyncConfig {
     /// activas, mínimo 5.
     pub max_deactivations_per_run: Option<i32>,
     pub last_auto_sync_error: Option<String>,
+    /// spec/15 §6 (#54): fuentes de grupos. Vacía = la de antes
+    /// (`group_membership_attribute`, todos los grupos).
+    pub group_sources: Vec<FuenteGrupos>,
+}
+
+/// spec/15 §6.1 (#54): una fuente de grupos del directorio.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct FuenteGrupos {
+    /// `member_of` (grupos de seguridad, por DN), `attribute` (cualquier
+    /// atributo plano: department, company…) u `ou` (la OU del usuario).
+    pub kind: String,
+    /// Atributo a leer (`member_of`: default `memberOf`; `attribute`: obligatorio).
+    #[serde(default)]
+    pub attribute: Option<String>,
+    /// Prefijo del nombre del grupo en Ellkan (ej. `Depto - `).
+    #[serde(default)]
+    pub prefix: Option<String>,
+    /// §6.3: patrones (sin distinguir mayúsculas, `*` = todo) que tiene que
+    /// contener el valor. Para `member_of`, vacío = no traer nada.
+    #[serde(default)]
+    pub allow: Vec<String>,
+    #[serde(default)]
+    pub deny: Vec<String>,
+}
+
+impl FuenteGrupos {
+    /// Nombre estable de la fuente para `group_external_links.source`.
+    pub fn clave(&self) -> String {
+        match self.kind.as_str() {
+            "attribute" => format!("attribute:{}", self.attribute.as_deref().unwrap_or("").to_lowercase()),
+            otro => otro.to_string(),
+        }
+    }
+
+    pub fn admite(&self, valor: &str) -> bool {
+        let v = valor.to_lowercase();
+        let coincide = |p: &String| p == "*" || v.contains(&p.to_lowercase());
+        if self.deny.iter().any(coincide) {
+            return false;
+        }
+        if self.allow.is_empty() {
+            return self.kind != "member_of";
+        }
+        self.allow.iter().any(coincide)
+    }
 }
 
 impl DirectorySyncConfig {
@@ -70,6 +115,7 @@ impl Default for DirectorySyncConfig {
             poll_interval_seconds: 60,
             max_deactivations_per_run: None,
             last_auto_sync_error: None,
+            group_sources: Vec::new(),
         }
     }
 }
@@ -108,7 +154,17 @@ pub struct EntradaLdap {
     pub external_id: String,
     pub email: String,
     pub display_name: String,
-    /// Nombres de grupo ya resueltos (DN → primer RDN si hacía falta) —
-    /// vacío si `sync_groups=false`.
-    pub grupos: Vec<String>,
+    /// Grupos ya resueltos de todas las fuentes — vacío si `sync_groups=false`.
+    pub grupos: Vec<GrupoExterno>,
+}
+
+/// spec/15 §6 (#54): un grupo del directorio para un usuario.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct GrupoExterno {
+    /// `FuenteGrupos::clave()`.
+    pub fuente: String,
+    /// Id estable (entryUUID/objectGUID, o el valor normalizado).
+    pub external_id: String,
+    /// Nombre en Ellkan (prefijo + nombre del directorio, validado).
+    pub nombre: String,
 }

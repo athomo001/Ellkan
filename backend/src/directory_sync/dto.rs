@@ -25,6 +25,7 @@ pub struct ConfigResponse {
     pub poll_interval_seconds: i32,
     pub max_deactivations_per_run: Option<i32>,
     pub last_auto_sync_error: Option<String>,
+    pub group_sources: Vec<super::models::FuenteGrupos>,
 }
 
 fn default_user_object_class() -> String {
@@ -69,6 +70,9 @@ pub struct ActualizarConfigRequest {
     pub poll_interval_seconds: Option<i32>,
     #[serde(default)]
     pub max_deactivations_per_run: Option<i32>,
+    /// spec/15 §6 (#54). Ausente = sin cambio; `[]` = la fuente de antes.
+    #[serde(default)]
+    pub group_sources: Option<Vec<super::models::FuenteGrupos>>,
 }
 
 /// `POST /admin/directory-sync/apply?confirm_mass_deactivation=true` (§2.5).

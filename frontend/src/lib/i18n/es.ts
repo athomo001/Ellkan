@@ -13,6 +13,8 @@ const es = {
 		titulo: 'Iniciar sesión — Ellkan',
 		subtitulo: 'Ingresá con tu cuenta de Ellkan.',
 		email: 'Email',
+		// #49: el campo principal acepta las dos cosas.
+		emailOUsuario: 'Correo o nombre de usuario',
 		passphrase: 'Contraseña',
 		iniciarSesion: 'Iniciar sesión',
 		sinCuenta: '¿No tenés cuenta?',
@@ -180,6 +182,9 @@ const es = {
 		expandirNav: 'Expandir menú'
 	},
 	lockOverlay: {
+		// spec/15 §7 (#56)
+		sinConexion:
+			'Tu organización pide comprobar la cuenta con el servidor al menos cada {horas} h, y no se pudo. Conectate a la red (o a la VPN) y volvé a desbloquear.',
 		titulo: 'Sesión bloqueada',
 		hint: '— sin actividad por un rato. Tu sesión sigue activa, sólo hace falta desbloquear.',
 		passphrase: 'Contraseña',
@@ -213,6 +218,8 @@ const es = {
 			'Este contenido puede haberse consumido ya con esta misma carga de página — si necesitás verlo de nuevo, va a hacer falta un link nuevo.'
 	},
 	vault: {
+		claveSsh: 'Clave privada SSH (opcional)',
+		claveSshHint: 'OpenSSH, Ed25519 o ECDSA, sin passphrase propia (la bóveda ya la cifra). Con el agente SSH de la app activo, ssh y git la usan sin que toque el disco.',
 		titulo: 'Vault',
 		cargando: 'Cargando…',
 		conteo: (n: number) => `${n} ${n === 1 ? 'recurso' : 'recursos'} en tu vault.`,
@@ -825,6 +832,21 @@ const es = {
 		filtracionesVeces: 'apareció {{n}} veces'
 	},
 	settingsDesktop: {
+		terminalIntTitulo: 'Terminal: agente SSH, CLI y git',
+		terminalIntHint: 'Que ssh, git y la CLI usen las claves de esta bóveda sin escribirlas a disco ni pedírtelas. Sólo mientras la bóveda está desbloqueada, y sólo para tu usuario de este equipo: cualquier programa que corras puede pedirlas mientras esté activo.',
+		terminalIntActivar: 'Activar la integración con la terminal',
+		terminalIntSsh: 'Agente SSH — agregá esto a tu configuración de SSH (~/.ssh/config en Windows; en Linux, a tu shell). Usa la «Clave privada SSH» de los recursos SSH:',
+		terminalIntGit: 'git — las credenciales HTTPS salen del recurso cuyo sitio coincide con el host:',
+		terminalIntRun: 'Variables de entorno sólo para un comando (run) o para cargar en la shell (env):',
+		terminalConectar: 'Terminal para «Conectar»',
+		terminalAutomatica: 'Automática (la primera que encuentre)',
+		terminalHint: 'Ellkan buscó las terminales instaladas en este equipo; cada una recibe el comando en su propia forma. Si instalaste Ellkan como Flatpak, la contraseña no viaja sola: se copia al portapapeles para pegarla.',
+		capacidadesTitulo: 'Compatibilidad de este escritorio',
+		capBandeja: 'Ícono en la bandeja del sistema',
+		capAtajo: 'Atajo de teclado global',
+		capLlavero: 'Llavero del sistema (desbloqueo sin contraseña)',
+		capTerminal: 'Terminal para «Conectar»',
+		capacidadesHint: 'Lo que no está disponible no se rompe: se cae a la alternativa (por ejemplo, sin bandeja la ventana se minimiza en vez de esconderse; en Wayland sin el portal de atajos, el atajo global no está).',
 		actualizacionesTitulo: 'Actualizaciones',
 		actualizacionesHint: 'Cada versión viene firmada: la app verifica la firma antes de instalar y rechaza cualquier paquete alterado. Antes de migrar la base, la bóveda se respalda sola.',
 		actualizacionesPortable: 'En modo portable no se actualiza sola: bajá el ZIP nuevo de la página de versiones y reemplazá la carpeta (tus datos quedan en la carpeta de datos).',
@@ -902,6 +924,13 @@ const es = {
 		extensionErrorGenerico: 'No se pudo completar la operación con la extensión.'
 	},
 	settingsProfile: {
+		// #49
+		usuarioTitulo: 'Nombre de usuario',
+		usuarioHint:
+			'Opcional: para entrar con él en vez del correo. De 3 a 32 letras, números, «.», «_» o «-». Si no te deja entrar con el nombre, entrá una vez con el correo y la contraseña.',
+		usuarioCampo: 'Nombre de usuario',
+		usuarioGuardar: 'Guardar',
+		usuarioGuardado: 'Guardado.',
 		titulo: 'Mi perfil',
 		perfilTitulo: 'Perfil',
 		email: 'Correo electrónico',
@@ -954,6 +983,12 @@ const es = {
 		tokenSinToken: 'Todavía no generaste uno en este dispositivo.'
 	},
 	admin: {
+		politicaSinConexion: {
+			titulo: 'Uso sin conexión (app de escritorio)',
+			hint: 'Cada cuántas horas, como máximo, una app de escritorio vinculada tiene que poder comprobar la cuenta con este servidor. Pasado ese plazo sin conexión, la app no abre la bóveda local hasta volver a conectarse: así, la copia local de alguien dado de baja deja de abrirse sola. Vacío = sin límite.',
+			horas: 'Horas máximas sin conexión',
+			sinLimite: 'Sin límite'
+		},
 		landing: {
 			titulo: 'Administración',
 			hint: 'Elegí una sección para gestionar la organización.'
@@ -975,6 +1010,7 @@ const es = {
 			politicaMfa: 'Política MFA',
 			politicaPassword: 'Política de contraseña',
 			politicaRetencion: 'Retención de datos',
+			politicaSinConexion: 'Uso sin conexión',
 			politicaLegal: 'Textos legales',
 			politicaRecovery: 'Recuperación de cuenta',
 			politicaSelfRegistration: 'Auto-registro',
@@ -1310,6 +1346,21 @@ const es = {
 			tokenGenerado: 'Token generado — copialo ahora, no se vuelve a mostrar:'
 		},
 		directorySync: {
+			fuentesHint:
+				'Fuentes de grupos (opcional): varias a la vez, por ejemplo grupos de AD, departamento y OU. Cada grupo queda atado al objeto del directorio: si allá se renombra, acá se renombra el mismo grupo. Quien entra a un grupo que ya comparte contraseñas queda pendiente hasta que un manager del grupo abre Ellkan. Sin fuentes, se usa el atributo de arriba.',
+			fuente: 'Fuente',
+			fuenteTipo: 'Tipo',
+			fuenteMemberOf: 'Grupos del directorio (memberOf)',
+			fuenteAtributo: 'Atributo (department, company…)',
+			fuenteOu: 'Unidad organizativa (OU)',
+			fuenteAtributoNombre: 'Atributo',
+			fuentePrefijo: 'Prefijo del nombre',
+			fuentePermitir: 'Traer sólo los que contengan (separados por coma, * = todos)',
+			fuentePermitirMemberOf: 'Obligatorio para grupos del directorio: sin esto no se trae ninguno (evita crear cientos de grupos técnicos).',
+			fuentePermitirHint: 'Vacío = todos.',
+			fuenteExcluir: 'Excluir los que contengan (separados por coma)',
+			fuenteQuitar: 'Quitar fuente',
+			fuenteAgregar: 'Agregar fuente de grupos',
 			titulo: 'Directory Sync (LDAP)',
 			ldapUrl: 'LDAP URL',
 			bindDn: 'Bind DN',
