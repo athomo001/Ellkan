@@ -1,0 +1,65 @@
+# Autor: Athan Espinoza
+#
+# Pendiente #70: Flatpak de la app de escritorio. Reempaqueta el `.deb` que
+# arma el job de Linux de la Release (mismo binario, ya compilado) sobre el
+# runtime de GNOME, que trae WebKitGTK 4.1.
+#
+# Permisos: sólo los que la app usa.
+#   - wayland/x11/dri/ipc: la ventana.
+#   - network: hablar con un servidor Ellkan (modo conectado) y HIBP.
+#   - org.freedesktop.secrets: llavero del sistema (desbloqueo, #69).
+#   - org.kde.StatusNotifierWatcher: ícono en la bandeja (#68).
+#   - org.freedesktop.ScreenSaver / org.gnome.ScreenSaver / login1: bloquear la
+#     bóveda al bloquear la pantalla (#69).
+#   - org.freedesktop.Flatpak: «Conectar» lanza la terminal del sistema con
+#     `flatpak-spawn --host` (#69); sin este permiso, «Conectar» no anda.
+#   - xdg-download: guardar el kit de recuperación y las exportaciones.
+# En Flatpak el secreto de «Conectar» no se inyecta (iría en la línea de
+# comandos del host): queda en el portapapeles para pegarlo.
+#
+# Construir (lo hace `.github/workflows/release.yml`):
+#   cp Ellkan_X.Y.Z_amd64.deb app-escritorio/linuxOS/flatpak/ellkan.deb
+#   flatpak-builder --repo=repo --force-clean build app-escritorio/linuxOS/flatpak/com.ellkan.desktop.yml
+#   flatpak build-bundle repo Ellkan_X.Y.Z_x86_64.flatpak com.ellkan.desktop
+
+app-id: com.ellkan.desktop
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: ellkan-desktop
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.gnome.ScreenSaver
+  - --talk-name=org.freedesktop.Flatpak
+  - --system-talk-name=org.freedesktop.login1
+  - --filesystem=xdg-download
+modules:
+  - name: ellkan
+    buildsystem: simple
+    sources:
+      - type: file
+        path: ellkan.deb
+      - type: file
+        path: com.ellkan.desktop.metainfo.xml
+    build-commands:
+      - ar x ellkan.deb
+      - tar xf data.tar.*
+      - install -Dm755 usr/bin/ellkan-desktop /app/bin/ellkan-desktop
+      - |
+        for t in 32x32 128x128 256x256@2; do
+          f=usr/share/icons/hicolor/$t/apps/ellkan-desktop.png
+          [ -f "$f" ] && install -Dm644 "$f" "/app/share/icons/hicolor/${t%@2}/apps/com.ellkan.desktop.png" || true
+        done
+      - |
+        d=$(ls usr/share/applications/*.desktop | head -1)
+        sed -e 's/^Exec=.*/Exec=ellkan-desktop %u/' -e 's/^Icon=.*/Icon=com.ellkan.desktop/' "$d" > com.ellkan.desktop.desktop
+        grep -q '^MimeType=' com.ellkan.desktop.desktop || echo 'MimeType=x-scheme-handler/ellkan;' >> com.ellkan.desktop.desktop
+        install -Dm644 com.ellkan.desktop.desktop /app/share/applications/com.ellkan.desktop.desktop
+      - install -Dm644 com.ellkan.desktop.metainfo.xml /app/share/metainfo/com.ellkan.desktop.metainfo.xml

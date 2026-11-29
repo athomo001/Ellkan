@@ -97,7 +97,7 @@ async function entrar(page: Page, servidor: ServidorSimulado, tema: (typeof TEMA
 	// Hidratada (si no, el submit es el nativo del formulario).
 	await page.waitForLoadState('networkidle');
 	const enLogin = await auditar(page);
-	await page.locator('input[type="email"]').fill(servidor.email);
+	await page.locator('input[autocomplete="username"]').fill(servidor.email);
 	await page.locator('input[autocomplete="current-password"]').fill(servidor.passphrase);
 	await page.locator('form button[type="submit"]').click();
 	await page.waitForURL('**/vault', { timeout: 60_000 });

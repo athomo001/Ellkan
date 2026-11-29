@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            select ldap_url, bind_dn, require_starttls, base_dn, user_filter,\n                   attribute_mapping, last_sync_at,\n                   user_object_class, sync_groups, group_membership_attribute,\n                   directory_unreachable_policy, grace_seconds, session_revalidate_seconds,\n                   auto_sync_enabled, poll_interval_seconds, max_deactivations_per_run, last_auto_sync_error,\n                   group_sources\n            from directory_sync_config where organization_id = 1\n            ",
+  "query": "\n            select ldap_url, bind_dn, require_starttls, base_dn, user_filter,\n                   attribute_mapping, last_sync_at,\n                   user_object_class, sync_groups, group_membership_attribute,\n                   directory_unreachable_policy, grace_seconds, session_revalidate_seconds,\n                   auto_sync_enabled, poll_interval_seconds, max_deactivations_per_run, last_auto_sync_error,\n                   group_sources, sync_cursor, last_full_sync_at, full_reconcile_interval_hours\n            from directory_sync_config where organization_id = 1\n            ",
   "describe": {
     "columns": [
       {
@@ -200,6 +200,39 @@
             "name": "group_sources"
           }
         }
+      },
+      {
+        "ordinal": 18,
+        "name": "sync_cursor",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "directory_sync_config",
+            "name": "sync_cursor"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "last_full_sync_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "directory_sync_config",
+            "name": "last_full_sync_at"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "full_reconcile_interval_hours",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "directory_sync_config",
+            "name": "full_reconcile_interval_hours"
+          }
+        }
       }
     ],
     "parameters": {
@@ -223,8 +256,11 @@
       false,
       true,
       true,
+      false,
+      true,
+      true,
       false
     ]
   },
-  "hash": "410c5a891a9dcc9d0dd0e44ff7378b3531661a9f3469b7b4bda3786027b91716"
+  "hash": "eb6d4f8c098c73bac148da1ba4e9bf34ead6f07387265027e7c8cd252459a850"
 }

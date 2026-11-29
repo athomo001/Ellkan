@@ -219,6 +219,22 @@ jobs:
           Write-Host "WebView2 $v"
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\edgedriver.zip"
           Expand-Archive "$env:RUNNER_TEMP\edgedriver.zip" "$env:RUNNER_TEMP\edgedriver" -Force
+      # Diagnóstico: msedgedriver sólo dice «DevToolsActivePort file doesn't
+      # exist» si la app se cae al arrancar. Se la abre sola unos segundos y
+      # se informa si sigue viva (y su código de salida y logs si no).
+      - name: Arranque de la app (diagnóstico, Windows)
+        if: matrix.so == 'windows'
+        shell: pwsh
+        run: |
+          $env:APPDATA = "$env:RUNNER_TEMP\diag-datos"
+          $env:ELLKAN_CONFIG_DIR = "$env:RUNNER_TEMP\diag-config"
+          $env:RUST_BACKTRACE = '1'
+          New-Item -ItemType Directory -Force $env:APPDATA, $env:ELLKAN_CONFIG_DIR | Out-Null
+          $p = Start-Process "$PWD\target\debug\ellkan-desktop.exe" -PassThru -RedirectStandardError "$env:RUNNER_TEMP\diag-err.txt" -RedirectStandardOutput "$env:RUNNER_TEMP\diag-out.txt"
+          Start-Sleep 10
+          if ($p.HasExited) { Write-Host "::warning::la app salió sola con código $($p.ExitCode)" } else { Write-Host 'la app sigue viva a los 10 s'; Stop-Process $p -Force }
+          Get-Content "$env:RUNNER_TEMP\diag-err.txt", "$env:RUNNER_TEMP\diag-out.txt" -ErrorAction SilentlyContinue | Select-Object -Last 60
+          Get-ChildItem $env:APPDATA, $env:ELLKAN_CONFIG_DIR, "$env:LOCALAPPDATA\com.ellkan.desktop" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.FullName)"; Get-Content $_ -Tail 40 }
       - name: Prueba de punta a punta (Windows)
         if: matrix.so == 'windows'
         shell: pwsh
@@ -240,3 +256,78 @@ jobs:
           mkdir -p "$XDG_DATA_HOME" "$ELLKAN_CONFIG_DIR"
           export ELLKAN_E2E_APP="$PWD/target/debug/ellkan-desktop"
           xvfb-run -a dbus-run-session -- bash -c 'tauri-driver & sleep 3; node app-escritorio/e2e/escritorio.e2e.mjs'
+
+  # Pendientes #83/#84: autofill de punta a punta con la extensión real
+  # cargada (build e2e con fixture, ver extension/e2e/autofill.e2e.mjs) y
+  # comparación visual del popup contra extension/e2e/referencias/. Safari no
+  # se puede automatizar (la extensión necesita una app de Xcode firmada y
+  # habilitarla a mano): se prueba a mano.
+  e2e-extension:
+    name: Extensión (e2e, ${{ matrix.navegador }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        navegador: [chrome, firefox]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        with:
+          tool: wasm-pack@0.15.0
+      - name: Herramientas de wasm-pack
+        shell: bash
+        run: bash .github/scripts/herramientas-wasm.sh "$RUNNER_TEMP/binaryen"
+      - name: Bindings WASM de ellkan-crypto
+        run: wasm-pack build --target web --out-dir ../../frontend/src/lib/wasm crates/ellkan-crypto
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: extension/pnpm-lock.yaml
+      - name: Dependencias
+        run: pnpm -C extension install --frozen-lockfile
+      - name: Build e2e (fixture, nunca se empaqueta)
+        working-directory: extension
+        run: ELLKAN_E2E=1 BROWSER=${{ matrix.navegador }} node build.mjs
+      # El Chrome de marca ya no acepta --load-extension: Chrome for Testing.
+      - name: Chrome for Testing + chromedriver
+        if: matrix.navegador == 'chrome'
+        run: |
+          cd "$RUNNER_TEMP"
+          chrome=$(npx -y @puppeteer/browsers install chrome@stable --path "$RUNNER_TEMP/cft" | tail -1 | cut -d' ' -f2-)
+          driver=$(npx -y @puppeteer/browsers install chromedriver@stable --path "$RUNNER_TEMP/cft" | tail -1 | cut -d' ' -f2-)
+          echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
+          echo "DRIVER_BIN=$driver" >> "$GITHUB_ENV"
+      - name: geckodriver
+        if: matrix.navegador == 'firefox'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gd.tgz" https://github.com/mozilla/geckodriver/releases/download/v0.36.0/geckodriver-v0.36.0-linux64.tar.gz
+          tar -xzf "$RUNNER_TEMP/gd.tgz" -C "$RUNNER_TEMP"
+          echo "DRIVER_BIN=$RUNNER_TEMP/geckodriver" >> "$GITHUB_ENV"
+          firefox --version
+      - name: Prueba de punta a punta
+        working-directory: extension
+        env:
+          ELLKAN_E2E_NAVEGADOR: ${{ matrix.navegador }}
+        run: |
+          if [ "$ELLKAN_E2E_NAVEGADOR" = chrome ]; then
+            "$DRIVER_BIN" --port=4444 &
+          else
+            MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 "$DRIVER_BIN" --port=4444 --allow-system-access &
+          fi
+          sleep 3
+          node e2e/autofill.e2e.mjs
+      # Capturas de esta corrida: si falta la referencia de Linux, se crea acá
+      # y hay que bajarla de este artefacto y commitearla.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: popup-${{ matrix.navegador }}
+          path: extension/e2e/resultados/
+          if-no-files-found: ignore

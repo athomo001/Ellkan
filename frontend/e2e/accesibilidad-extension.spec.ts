@@ -187,7 +187,7 @@ test.describe('extensión', () => {
 			APP_ESCRITORIO_DISPONIBLE: false,
 			AUTH_LOGIN: { estado: 'pendiente_mfa', sessionId: 's-1' }
 		});
-		await page.locator('#vista-login input[type="email"]').fill(SESION.email);
+		await page.locator('#vista-login #campo-email').fill(SESION.email);
 		await page.locator('#vista-login input[type="password"]').fill('una frase de prueba bastante larga');
 		await page.locator('#boton-login').click();
 		await expect(page.locator('#vista-mfa')).toBeVisible();

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            update sso_config set issuer_url = $1, client_id = $2, jit_provisioning_enabled = $3, groups_claim = $4\n            where organization_id = 1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6cc4a37cdf58e23b8a260c59675fd5fcc5b2c3f1daff4d9143dcb0fd829a203c"
+}

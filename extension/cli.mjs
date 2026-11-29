@@ -18,7 +18,7 @@
 //   node cli.mjs -b all --keep --dry-run  # muestra qué haría, sin tocar nada
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, rmSync, mkdirSync, renameSync, cpSync } from 'node:fs';
+import { existsSync, rmSync, mkdirSync, renameSync, cpSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -154,7 +154,19 @@ function construir(browser) {
 		console.log(`  BROWSER=${browser} node build.mjs`);
 		return;
 	}
-	execFileSync('node', ['build.mjs'], { cwd: raiz, env: { ...process.env, BROWSER: browser }, stdio: 'inherit' });
+	// #83/#84: nunca la variante e2e (fixture) aunque el entorno la pida.
+	execFileSync('node', ['build.mjs'], { cwd: raiz, env: { ...process.env, BROWSER: browser, ELLKAN_E2E: '0' }, stdio: 'inherit' });
+}
+
+/** #83/#84: si el fixture e2e se coló en `dist/`, no se empaqueta nada. */
+function sinFixtureE2E() {
+	for (const archivo of ['background.js', 'content.js']) {
+		const ruta = resolve(dist, archivo);
+		if (existsSync(ruta) && readFileSync(ruta, 'utf8').includes('ELLKAN_E2E_FIXTURE_NO_EMPAQUETAR')) {
+			console.error(`✘ ${archivo} trae el fixture e2e: no se empaqueta. Reconstruir sin ELLKAN_E2E.`);
+			process.exit(1);
+		}
+	}
 }
 
 function zipear(nombre) {
@@ -163,6 +175,7 @@ function zipear(nombre) {
 		console.log(`  zip -r ${destino} .   (desde ${dist})`);
 		return;
 	}
+	sinFixtureE2E();
 	rmSync(destino, { force: true });
 	execFileSync('zip', ['-r', destino, '.'], { cwd: dist, stdio: 'inherit' });
 	console.log(`  → ${destino}`);

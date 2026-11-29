@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Autor: Athan Espinoza -->
+<component type="desktop-application">
+  <id>com.ellkan.desktop</id>
+  <name>Ellkan</name>
+  <summary>Gestor de contraseñas con cifrado de extremo a extremo</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <developer id="com.ellkan">
+    <name>Athan Espinoza</name>
+  </developer>
+  <description>
+    <p>Bóveda de contraseñas local y cifrada, que funciona sin servidor y puede conectarse a un servidor Ellkan de equipo.</p>
+  </description>
+  <launchable type="desktop-id">com.ellkan.desktop.desktop</launchable>
+  <url type="homepage">https://github.com/athomo001/Ellkan</url>
+  <content_rating type="oars-1.1"/>
+</component>

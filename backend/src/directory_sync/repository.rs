@@ -49,6 +49,10 @@ pub trait DirectorySyncConfigRepository {
     /// #54: fuentes de grupos (JSON de `Vec<FuenteGrupos>`).
     async fn actualizar_fuentes_grupos(&self, fuentes: &Value) -> Result<(), RepoError>;
 
+    /// #53: cursor para la próxima corrida incremental; `completa` además
+    /// anota la reconciliación completa.
+    async fn guardar_cursor(&self, cursor: &str, completa: bool) -> Result<(), RepoError>;
+
     /// Uso interno del propio `DirectorySyncService` para conectarse — nunca
     /// expuesto en la respuesta de `GET /admin/directory-sync/config`.
     async fn obtener_credencial_bind(&self) -> Result<Option<(Vec<u8>, Vec<u8>)>, RepoError>;
@@ -68,7 +72,7 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
                    user_object_class, sync_groups, group_membership_attribute,
                    directory_unreachable_policy, grace_seconds, session_revalidate_seconds,
                    auto_sync_enabled, poll_interval_seconds, max_deactivations_per_run, last_auto_sync_error,
-                   group_sources
+                   group_sources, sync_cursor, last_full_sync_at, full_reconcile_interval_hours
             from directory_sync_config where organization_id = 1
             "#,
         )
@@ -97,6 +101,9 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
             max_deactivations_per_run: fila.max_deactivations_per_run,
             last_auto_sync_error: fila.last_auto_sync_error,
             group_sources: serde_json::from_value(fila.group_sources).unwrap_or_default(),
+            sync_cursor: fila.sync_cursor,
+            last_full_sync_at: fila.last_full_sync_at,
+            full_reconcile_interval_hours: fila.full_reconcile_interval_hours,
         })
     }
 
@@ -202,6 +209,19 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
         .fetch_optional(&self.pool)
         .await?;
         Ok(fila.is_some())
+    }
+
+    async fn guardar_cursor(&self, cursor: &str, completa: bool) -> Result<(), RepoError> {
+        sqlx::query!(
+            r#"update directory_sync_config
+                  set sync_cursor = $1, last_full_sync_at = case when $2 then now() else last_full_sync_at end
+                where organization_id = 1"#,
+            cursor,
+            completa,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     async fn actualizar_fuentes_grupos(&self, fuentes: &Value) -> Result<(), RepoError> {

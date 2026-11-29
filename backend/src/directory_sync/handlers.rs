@@ -115,6 +115,8 @@ pub async fn aplicar(
     admin: AdminUser,
     axum::extract::Query(q): axum::extract::Query<super::dto::AplicarQuery>,
 ) -> Result<Json<ResultadoSync>, ApiError> {
-    let resultado = servicio(&state).aplicar(Some(admin.user_id), q.confirm_mass_deactivation).await?;
+    let resultado = servicio(&state)
+        .aplicar_con(Some(admin.user_id), q.confirm_mass_deactivation, q.incremental)
+        .await?;
     Ok(Json(resultado))
 }

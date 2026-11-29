@@ -24,6 +24,13 @@ Registro de cambios de Ellkan. Formato basado en [Keep a Changelog](https://keep
 
 - **Las claves privadas ya no quedan sueltas en la memoria del navegador ni de la app:** mientras la bóveda está abierta viven en un «llavero» que sólo hace operaciones (abrir, firmar) y se borra al bloquear. En la app de escritorio de Windows, además, en memoria que no va al disco y cifrada mientras no se usa.
 - **Uso sin conexión con límite:** una organización puede fijar cada cuántas horas, como máximo, la app de escritorio vinculada tiene que comprobar la cuenta con el servidor (Admin → Políticas → Uso sin conexión). Pasado ese plazo sin conexión, la app no abre la bóveda local hasta reconectarse: la copia de alguien dado de baja deja de abrirse sola.
+- **La sincronización con el directorio trae sólo lo que cambió:** cada corrida automática pide al LDAP/AD los usuarios modificados desde la anterior, en páginas de 500, y cada 6 horas (configurable) hace una completa. Las cuentas deshabilitadas, vencidas o bloqueadas en el directorio se desactivan en la corrida siguiente.
+- **SSO: grupos desde el proveedor de identidad y cierre de sesión remoto:** los grupos que manda el proveedor (claim `groups`, configurable) se aplican al entrar; si alguien cierra sesión en el proveedor (back-channel logout de OpenID Connect) se cierran también sus sesiones de Ellkan.
+- **Señales de seguridad del proveedor de identidad (SSF/CAEP):** Ellkan recibe eventos firmados del proveedor: una cuenta deshabilitada allá queda desactivada acá al instante, y una sesión revocada cierra todas las de esa persona. Nunca reactiva cuentas.
+- **SCIM: grupos.** El proveedor de identidad puede crear, renombrar y borrar grupos y cambiar sus miembros por `/scim/v2/Groups`; los grupos armados a mano no se tocan.
+- **Linux: paquete Flatpak** en cada versión (`Ellkan_X.Y.Z_x86_64.flatpak`).
+- **Extensión: el autocompletado ahora aparece en formularios de login dentro de componentes web (shadow DOM)**, y el botón principal del popup ya no sale con otra tipografía en Firefox. Los dos los encontró la nueva suite automática de autocompletado y comparación visual que corre en Chrome y Firefox.
+- **App de escritorio:** el actualizador ya no incluye el descompresor de `.zip`, que tenía avisos de seguridad y no se usaba.
 - **Grupos desde varias fuentes del directorio:** grupos de AD, departamento y unidad organizativa a la vez, con prefijo y filtros. Cada grupo queda atado al objeto del directorio, así que un renombre allá renombra el mismo grupo acá sin perder permisos. Quien entra a un grupo que ya comparte contraseñas queda pendiente y el navegador de un manager del grupo le completa el acceso solo.
 
 ### Dependencias

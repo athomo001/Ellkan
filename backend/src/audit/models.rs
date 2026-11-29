@@ -115,6 +115,12 @@ pub enum AuditEventType {
     DirectorySyncAbortedMassDeactivation,
     /// spec/15 §7 (#56): cambió el TTL sin conexión.
     OfflinePolicyUpdated,
+    /// spec/15 §4.2 (#55): el IdP cerró las sesiones de alguien.
+    SsoBackchannelLogout,
+    /// spec/15 §5 (#55): cambio de grupos por SCIM.
+    ScimGroupChanged,
+    /// spec/15 §4.2 (#56): evento SSF/CAEP recibido.
+    SsfEventReceived,
     /// F-26: creación de un external share (`POST /external-shares`).
     ExternalShareCreated,
     /// F-26: acceso exitoso al contenido (`GET /external-shares/{id}` sin
@@ -250,6 +256,9 @@ impl AuditEventType {
             AuditEventType::DirectorySyncApplied => "directory_sync.applied",
             AuditEventType::DirectorySyncAbortedMassDeactivation => "directory_sync.aborted_mass_deactivation",
             AuditEventType::OfflinePolicyUpdated => "offline_policy.updated",
+            AuditEventType::SsoBackchannelLogout => "sso.backchannel_logout",
+            AuditEventType::ScimGroupChanged => "scim.group_changed",
+            AuditEventType::SsfEventReceived => "ssf.event_received",
             AuditEventType::ExternalShareCreated => "external_share.created",
             AuditEventType::ExternalShareAccessed => "external_share.accessed",
             AuditEventType::ExternalShareRevoked => "external_share.revoked",
@@ -359,6 +368,9 @@ impl AuditEventType {
             "directory_sync.applied" => AuditEventType::DirectorySyncApplied,
             "directory_sync.aborted_mass_deactivation" => AuditEventType::DirectorySyncAbortedMassDeactivation,
             "offline_policy.updated" => AuditEventType::OfflinePolicyUpdated,
+            "sso.backchannel_logout" => AuditEventType::SsoBackchannelLogout,
+            "scim.group_changed" => AuditEventType::ScimGroupChanged,
+            "ssf.event_received" => AuditEventType::SsfEventReceived,
             "external_share.created" => AuditEventType::ExternalShareCreated,
             "external_share.accessed" => AuditEventType::ExternalShareAccessed,
             "external_share.revoked" => AuditEventType::ExternalShareRevoked,

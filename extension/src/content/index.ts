@@ -408,7 +408,11 @@ async function ofrecerAutofill(par: ParLogin): Promise<void> {
 			href: window.location.href
 		});
 		if (coincidencias.length === 0) return;
-		if (document.activeElement !== passwordEl) return; // perdió el foco mientras esperábamos
+		// Perdió el foco mientras esperábamos. Dentro de un shadow root,
+		// `document.activeElement` es el host: se mira el de su propia raíz
+		// (bug hallado por la suite e2e, #83: el menú nunca salía ahí).
+		const raizDelCampo = passwordEl.getRootNode() as Document | ShadowRoot;
+		if (raizDelCampo.activeElement !== passwordEl) return;
 		if (window.location.origin !== origenAlPedir) return; // la SPA navegó mientras esperábamos
 		crearMenu(passwordEl, par, coincidencias, origenAlPedir);
 	} catch {

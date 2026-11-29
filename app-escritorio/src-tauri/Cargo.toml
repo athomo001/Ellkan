@@ -65,7 +65,11 @@ tauri-plugin-single-instance = "2"
 # F-53 (#60): actualizador firmado. Verifica cada paquete contra la clave
 # pública de `tauri.conf.json` (minisign, clave propia de *updates*, distinta
 # de una firma de código) antes de instalarlo; canal = GitHub Releases.
-tauri-plugin-updater = "2"
+# Sin la feature `zip` (default): sólo sirve para instaladores de Windows
+# dentro de un .zip o AppImage en .tar.gz (formato v1), y publicamos el MSI y
+# el AppImage tal cual (macOS usa tar/flate2 fijos de esa plataforma). Así
+# sale del árbol `zip` 4.x con RUSTSEC-2026-0367/0368/0369/0429/0545/0548.
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
 
 # F-52 (bloqueo al bloquear la pantalla de Windows): aviso de cambio de sesión
 # (`WTSRegisterSessionNotification`) y credenciales de Escritorio remoto

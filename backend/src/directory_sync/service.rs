@@ -342,14 +342,23 @@ where
         Ok(())
     }
 
-    async fn buscar_entradas(&self, cfg: &DirectorySyncConfig) -> Result<Vec<EntradaLdap>, DomainError> {
+    /// `desde`: sólo las entradas cambiadas desde esa marca (corrida
+    /// incremental, #53); `None` = todas.
+    async fn buscar_entradas(&self, cfg: &DirectorySyncConfig, desde: Option<&str>) -> Result<Vec<EntradaLdap>, DomainError> {
         // TLS y mapeo antes que cualquier otra cosa (F-19).
         validar_tls(cfg)?;
         validar_mapeo(&cfg.attribute_mapping)?;
         let base_dn = cfg.base_dn.as_deref().ok_or(DirectorySyncError::NoConfigurado)?;
         let credencial = self.config.obtener_credencial_bind().await?.ok_or(DirectorySyncError::NoConfigurado)?;
         let mut ldap = conectar_ldap(cfg, credencial, self.secrets_key).await?;
-        let filtro = filtro_de_usuarios(cfg);
+        let filtro = match desde {
+            // `modifyTimestamp` (OpenLDAP, AD lo construye) o `whenChanged` (AD).
+            Some(marca) => {
+                let m = escapar_filtro_ldap(marca);
+                format!("(&{}(|(modifyTimestamp>={m})(whenChanged>={m})))", filtro_de_usuarios(cfg))
+            }
+            None => filtro_de_usuarios(cfg),
+        };
 
         let campo_external_id = cfg.attribute_mapping.get("external_id").cloned().unwrap_or_else(|| "uid".into());
         let campo_email = cfg.attribute_mapping.get("email").cloned().unwrap_or_else(|| "mail".into());
@@ -384,14 +393,24 @@ where
                 nombres_atributos.push(a);
             }
         }
+        // #53: estado de la cuenta (deshabilitada / vencida / bloqueada).
+        for a in ["userAccountControl", "accountExpires", "pwdAccountLockedTime"] {
+            nombres_atributos.push(a.to_string());
+        }
         let atributos: Vec<&str> = nombres_atributos.iter().map(String::as_str).collect();
 
-        let (resultados, _res) = ldap
-            .search(base_dn, Scope::Subtree, &filtro, atributos)
+        // #53: búsqueda paginada (RFC 2696): AD corta en 1000 resultados.
+        let adaptadores: Vec<Box<dyn ldap3::adapters::Adapter<_, _>>> =
+            vec![Box::new(ldap3::adapters::EntriesOnly::new()), Box::new(ldap3::adapters::PagedResults::new(500))];
+        let mut flujo = ldap
+            .streaming_search_with(adaptadores, base_dn, Scope::Subtree, &filtro, atributos)
             .await
-            .map_err(|e| DirectorySyncError::Ldap(e.to_string()))?
-            .success()
             .map_err(|e| DirectorySyncError::Ldap(e.to_string()))?;
+        let mut resultados = Vec::new();
+        while let Some(r) = flujo.next().await.map_err(|e| DirectorySyncError::Ldap(e.to_string()))? {
+            resultados.push(r);
+        }
+        flujo.finish().await.success().map_err(|e| DirectorySyncError::Ldap(e.to_string()))?;
 
         // Id estable de cada DN de grupo u OU (una búsqueda por DN distinto).
         let mut ids_estables: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
@@ -456,7 +475,11 @@ where
                 }
             }
             if let (Some(external_id), Some(email)) = (external_id, email) {
-                entradas.push(EntradaLdap { external_id, email, display_name: nombre.unwrap_or_default(), grupos });
+                let baja = match super::verificacion::estado_de_entrada(&se.attrs, time::OffsetDateTime::now_utc()) {
+                    super::verificacion::EstadoEnDirectorio::Baja(m) => Some(m),
+                    super::verificacion::EstadoEnDirectorio::Vigente => None,
+                };
+                entradas.push(EntradaLdap { external_id, email, display_name: nombre.unwrap_or_default(), grupos, baja });
             }
         }
 
@@ -467,11 +490,24 @@ where
     /// Calcula el diff sin aplicar nada — usado tanto por dry-run (persiste
     /// el resultado, no toca `users`) como por `apply` (mismo cálculo,
     /// después sí muta).
-    async fn calcular_diff(&self, cfg: &DirectorySyncConfig, entradas: &[EntradaLdap]) -> Result<ResultadoSync, DomainError> {
+    async fn calcular_diff(
+        &self,
+        cfg: &DirectorySyncConfig,
+        entradas: &[EntradaLdap],
+        incremental: bool,
+    ) -> Result<ResultadoSync, DomainError> {
         let mut resultado = ResultadoSync::default();
 
         for entrada in entradas {
             let existente = self.usuarios.buscar_por_external_id(&entrada.external_id).await?;
+            // #53: deshabilitada/vencida/bloqueada en el directorio → baja
+            // (si estaba activa); nunca se crea ni se reactiva.
+            if entrada.baja.is_some() {
+                if existente.as_ref().is_some_and(|u| u.active) {
+                    resultado.would_deactivate.push(entrada.external_id.clone());
+                }
+                continue;
+            }
             match &existente {
                 Some(u) if u.active => resultado.unchanged += 1,
                 Some(_) => resultado.would_reactivate.push(entrada.external_id.clone()),
@@ -506,10 +542,12 @@ where
         // Usuarios gestionados por directory sync que ya no aparecen en el
         // LDAP — se desactivan, nunca se borran (F-19, mismo criterio que
         // SCIM F-18).
+        // Sólo en la reconciliación completa: una corrida incremental no ve a
+        // los que no cambiaron (#53).
         let (gestionados, _total) = self.usuarios.listar(0, 10_000).await?;
         let ids_ldap: std::collections::HashSet<&str> = entradas.iter().map(|e| e.external_id.as_str()).collect();
         let gestionadas_activas = gestionados.iter().filter(|u| u.active && u.external_id.is_some()).count();
-        for u in gestionados {
+        for u in gestionados.into_iter().filter(|_| !incremental) {
             if u.active
                 && let Some(ext) = &u.external_id
                 && !ids_ldap.contains(ext.as_str())
@@ -521,7 +559,7 @@ where
         // spec/15 §2.5 (#53): freno de bajas masivas. Un base DN mal escrito
         // o un directorio que devuelve 0 resultados no puede desactivar a
         // toda la organización.
-        let directorio_vacio = entradas.is_empty() && gestionadas_activas > 0;
+        let directorio_vacio = !incremental && entradas.is_empty() && gestionadas_activas > 0;
         resultado.requires_confirmation = directorio_vacio || resultado.would_deactivate.len() > cfg.tope_de_bajas(gestionadas_activas);
 
         Ok(resultado)
@@ -529,8 +567,8 @@ where
 
     pub async fn dry_run(&self, actor_id: Uuid) -> Result<ResultadoSync, DomainError> {
         let cfg = self.config().await?;
-        let entradas = self.buscar_entradas(&cfg).await?;
-        let resultado = self.calcular_diff(&cfg, &entradas).await?;
+        let entradas = self.buscar_entradas(&cfg, None).await?;
+        let resultado = self.calcular_diff(&cfg, &entradas, false).await?;
 
         let json = serde_json::to_value(&resultado).expect("serializar resultado no falla");
         self.config.guardar_resultado_dry_run(&json).await?;
@@ -545,10 +583,33 @@ where
     /// `actor_id = None`: corrida automática (#53). `confirmar_bajas_masivas`:
     /// el admin vio el dry-run y acepta aplicar más bajas que el tope (§2.5);
     /// la corrida automática nunca confirma.
+    /// `incremental` (#53): sólo lo que cambió desde `sync_cursor`, sin
+    /// detectar borrados (eso queda para la reconciliación completa).
     pub async fn aplicar(&self, actor_id: Option<Uuid>, confirmar_bajas_masivas: bool) -> Result<ResultadoSync, DomainError> {
+        self.aplicar_con(actor_id, confirmar_bajas_masivas, false).await
+    }
+
+    pub async fn aplicar_con(
+        &self,
+        actor_id: Option<Uuid>,
+        confirmar_bajas_masivas: bool,
+        incremental: bool,
+    ) -> Result<ResultadoSync, DomainError> {
         let cfg = self.config().await?;
-        let entradas = self.buscar_entradas(&cfg).await?;
-        let mut resultado = self.calcular_diff(&cfg, &entradas).await?;
+        let incremental = incremental && cfg.sync_cursor.is_some();
+        // Marca de esta corrida, con 5 minutos de margen por relojes de DC desfasados.
+        let t = time::OffsetDateTime::now_utc() - time::Duration::minutes(5);
+        let marca = format!(
+            "{:04}{:02}{:02}{:02}{:02}{:02}Z",
+            t.year(),
+            u8::from(t.month()),
+            t.day(),
+            t.hour(),
+            t.minute(),
+            t.second()
+        );
+        let entradas = self.buscar_entradas(&cfg, if incremental { cfg.sync_cursor.as_deref() } else { None }).await?;
+        let mut resultado = self.calcular_diff(&cfg, &entradas, incremental).await?;
 
         if resultado.requires_confirmation && !confirmar_bajas_masivas {
             resultado.aborted = true;
@@ -567,7 +628,7 @@ where
             return Ok(resultado);
         }
 
-        for entrada in &entradas {
+        for entrada in entradas.iter().filter(|e| e.baja.is_none()) {
             match self.usuarios.buscar_por_external_id(&entrada.external_id).await? {
                 Some(existente) if !existente.active => {
                     self.usuarios.actualizar_activo(existente.id, true).await?;
@@ -624,7 +685,7 @@ where
         // `memberOf` actual se revoca, junto con el acceso a los recursos
         // que ese grupo comparte (mismo criterio que `GroupService::quitar_miembro`).
         if cfg.sync_groups {
-            for entrada in &entradas {
+            for entrada in entradas.iter().filter(|e| e.baja.is_none()) {
                 let Some(usuario) = self.usuarios.buscar_por_external_id(&entrada.external_id).await? else {
                     continue;
                 };
@@ -656,6 +717,8 @@ where
         self.config.marcar_gestionados(&vistos).await?;
 
         self.config.marcar_sync_aplicado().await?;
+        // #53: la próxima corrida incremental trae lo cambiado desde acá.
+        self.config.guardar_cursor(&marca, !incremental).await?;
 
         let _ = self
             .eventos

@@ -9,6 +9,7 @@
 
 pub mod dto;
 pub mod extractor;
+pub mod grupos;
 pub mod handlers;
 pub mod models;
 pub mod repository;
