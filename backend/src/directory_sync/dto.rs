@@ -80,4 +80,7 @@ pub struct ActualizarConfigRequest {
 pub struct AplicarQuery {
     #[serde(default)]
     pub confirm_mass_deactivation: bool,
+    /// #53: sólo lo cambiado desde el último cursor (sin detectar borrados).
+    #[serde(default)]
+    pub incremental: bool,
 }

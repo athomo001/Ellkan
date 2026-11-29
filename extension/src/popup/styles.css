@@ -245,6 +245,9 @@ button {
 	border: none;
 	border-radius: 999px;
 	padding: 11px;
+	/* Firefox no hereda la tipografía en <button> (salía en serif; lo mostró
+	   la comparación visual, #84). */
+	font-family: inherit;
 	font-size: 14px;
 	font-weight: 600;
 	cursor: pointer;

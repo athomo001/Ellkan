@@ -62,6 +62,9 @@ pub trait GroupRepository {
     /// #54: guarda los sobres del miembro y lo pasa a `active`. `false` si no
     /// estaba pendiente.
     async fn completar_pendiente(&self, group_id: Uuid, user_id: Uuid, envelopes: &[EnvelopeParaMiembroNuevo]) -> Result<bool, RepoError>;
+
+    /// #55: grupos de `user_id` vinculados a `fuente` (ej. `oidc`).
+    async fn vinculados_de(&self, user_id: Uuid, fuente: &str) -> Result<Vec<Uuid>, RepoError>;
 }
 
 pub trait GroupMemberRepository {
@@ -373,6 +376,18 @@ impl GroupRepository for PgGroupRepository {
                 resource_ids: f.resource_ids,
             })
             .collect())
+    }
+
+    async fn vinculados_de(&self, user_id: Uuid, fuente: &str) -> Result<Vec<Uuid>, RepoError> {
+        Ok(sqlx::query_scalar!(
+            r#"select distinct gm.group_id from group_members gm
+               join group_external_links l on l.group_id = gm.group_id and l.source = $2
+               where gm.user_id = $1"#,
+            user_id,
+            fuente,
+        )
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     async fn completar_pendiente(&self, group_id: Uuid, user_id: Uuid, envelopes: &[EnvelopeParaMiembroNuevo]) -> Result<bool, RepoError> {

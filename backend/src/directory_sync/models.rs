@@ -40,6 +40,21 @@ pub struct DirectorySyncConfig {
     /// spec/15 §6 (#54): fuentes de grupos. Vacía = la de antes
     /// (`group_membership_attribute`, todos los grupos).
     pub group_sources: Vec<FuenteGrupos>,
+    /// spec/15 §2.1 (#53): marca del directorio desde la que trae cambios la
+    /// próxima corrida incremental (GeneralizedTime UTC).
+    pub sync_cursor: Option<String>,
+    pub last_full_sync_at: Option<OffsetDateTime>,
+    pub full_reconcile_interval_hours: i32,
+}
+
+impl DirectorySyncConfig {
+    /// ¿Le toca a la próxima corrida automática ser completa?
+    pub fn toca_completa(&self) -> bool {
+        self.sync_cursor.is_none()
+            || self
+                .last_full_sync_at
+                .is_none_or(|t| OffsetDateTime::now_utc() - t >= time::Duration::hours(self.full_reconcile_interval_hours.into()))
+    }
 }
 
 /// spec/15 §6.1 (#54): una fuente de grupos del directorio.
@@ -116,6 +131,9 @@ impl Default for DirectorySyncConfig {
             max_deactivations_per_run: None,
             last_auto_sync_error: None,
             group_sources: Vec::new(),
+            sync_cursor: None,
+            last_full_sync_at: None,
+            full_reconcile_interval_hours: 6,
         }
     }
 }
@@ -156,6 +174,9 @@ pub struct EntradaLdap {
     pub display_name: String,
     /// Grupos ya resueltos de todas las fuentes — vacío si `sync_groups=false`.
     pub grupos: Vec<GrupoExterno>,
+    /// #53: la cuenta está deshabilitada, vencida o bloqueada en el
+    /// directorio (motivo de spec/15 §2.3); `None` = vigente.
+    pub baja: Option<&'static str>,
 }
 
 /// spec/15 §6 (#54): un grupo del directorio para un usuario.

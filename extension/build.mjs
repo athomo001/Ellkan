@@ -15,7 +15,11 @@ import { dirname, resolve } from 'node:path';
 import { resolverManifest, manifestFuente } from './manifest-resolve.mjs';
 
 const raiz = dirname(fileURLToPath(import.meta.url));
-const dist = resolve(raiz, 'dist');
+// #83/#84: `ELLKAN_E2E=1` arma la variante de la suite e2e (fixture en vez
+// de bóveda) en `dist-e2e/<navegador>/`, aparte: `dist/` (lo que se empaqueta) nunca la
+// contiene.
+const e2e = process.env.ELLKAN_E2E === '1';
+const dist = e2e ? resolve(raiz, 'dist-e2e', process.env.BROWSER ?? 'chrome') : resolve(raiz, 'dist');
 const browser = (process.env.BROWSER ?? 'chrome').toLowerCase();
 
 if (!['chrome', 'firefox', 'safari'].includes(browser)) {
@@ -57,7 +61,8 @@ cpSync(resolve(raiz, '../frontend/src/lib/wasm/ellkan_crypto_bg.wasm'), resolve(
 const comun = {
 	root: raiz,
 	define: {
-		__ELLKAN_BROWSER__: JSON.stringify(browser)
+		__ELLKAN_BROWSER__: JSON.stringify(browser),
+		__ELLKAN_E2E__: JSON.stringify(e2e)
 	},
 	build: {
 		outDir: dist,

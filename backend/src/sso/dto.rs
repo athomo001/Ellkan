@@ -7,6 +7,7 @@ pub struct SsoConfigResponse {
     pub issuer_url: Option<String>,
     pub client_id: Option<String>,
     pub jit_provisioning_enabled: bool,
+    pub groups_claim: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -14,6 +15,9 @@ pub struct ActualizarSsoConfigRequest {
     pub issuer_url: Option<String>,
     pub client_id: Option<String>,
     pub jit_provisioning_enabled: bool,
+    /// #55: claim con los grupos (default `groups`).
+    #[serde(default)]
+    pub groups_claim: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -603,7 +603,11 @@ pub fn construir_router(estado: AppState) -> Router {
 
     let sso_router = Router::new()
         .route("/{provider}/redirect", get(sso::handlers::redirect))
-        .route("/{provider}/callback", get(sso::handlers::callback));
+        .route("/{provider}/callback", get(sso::handlers::callback))
+        // spec/15 §4.2 (#55): el IdP cierra las sesiones de alguien.
+        .route("/{provider}/backchannel-logout", post(sso::handlers::backchannel_logout))
+        // #56: receptor push de SSF (CAEP/RISC).
+        .route("/{provider}/ssf", post(sso::handlers::ssf_eventos));
 
     let auth_router = Router::new()
         .route("/register", post(auth::handlers::register))
@@ -1015,6 +1019,17 @@ pub fn construir_router(estado: AppState) -> Router {
         .nest("/admin/sso-config", admin_sso_config_router)
         .nest("/admin/scim-tokens", admin_scim_tokens_router)
         .nest("/scim/v2/Users", scim_users_router)
+        // spec/15 §5 (#55).
+        .nest(
+            "/scim/v2/Groups",
+            Router::new().route("/", get(scim::grupos::listar).post(scim::grupos::crear)).route(
+                "/{id}",
+                get(scim::grupos::obtener)
+                    .put(scim::grupos::reemplazar)
+                    .patch(scim::grupos::patch)
+                    .delete(scim::grupos::eliminar),
+            ),
+        )
         .nest("/admin/directory-sync", admin_directory_sync_router)
         .nest("/admin/users", admin_users_router)
         .nest("/admin/external-share-policy", admin_external_share_policy_router)

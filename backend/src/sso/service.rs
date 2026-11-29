@@ -46,8 +46,57 @@ fn http_idp() -> Result<openidconnect::reqwest::Client, SsoError> {
 
 /// Qué resolvió el callback: un login, o la vinculación pedida desde una sesión.
 pub enum ResultadoCallback {
-    Login(User),
+    /// Con los grupos del claim configurado (#55); `None` si el token no los
+    /// trae o si el IdP los manda aparte (overage de Entra): no se tocan.
+    Login(User, Option<Vec<String>>),
     Vinculado(Uuid),
+}
+
+/// Documento de discovery del IdP (cacheado `TTL_DISCOVERY`).
+async fn metadatos(issuer_url: &str) -> Result<CoreProviderMetadata, SsoError> {
+    let cacheado = DISCOVERY.lock().ok().and_then(|c| {
+        c.as_ref()
+            .filter(|(url, cuando, _)| url == issuer_url && cuando.elapsed() < TTL_DISCOVERY)
+            .map(|(_, _, m)| m.clone())
+    });
+    Ok(match cacheado {
+        Some(m) => m,
+        None => {
+            let issuer = IssuerUrl::new(issuer_url.to_string()).map_err(|e| SsoError::Protocolo(e.to_string()))?;
+            let m = CoreProviderMetadata::discover_async(issuer, &http_idp()?)
+                .await
+                .map_err(|e| SsoError::Protocolo(e.to_string()))?;
+            if let Ok(mut c) = DISCOVERY.lock() {
+                *c = Some((issuer_url.to_string(), std::time::Instant::now(), m.clone()));
+            }
+            m
+        }
+    })
+}
+
+/// #55: los grupos del claim `claim` en el payload del id_token (ya
+/// verificado por `openidconnect`). `None` si no está, o si el IdP avisa que
+/// los manda aparte (`_claim_names`, overage de Entra con más de 200): en ese
+/// caso NO se interpreta como «sin grupos», que lo sacaría de todos.
+fn grupos_del_token(id_token_crudo: &str, claim: &str) -> Option<Vec<String>> {
+    use base64::Engine;
+    let cuerpo = id_token_crudo.split('.').nth(1)?;
+    let payload: serde_json::Value =
+        serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(cuerpo.trim_end_matches('=')).ok()?).ok()?;
+    if payload.get("_claim_names").and_then(|n| n.get(claim)).is_some() {
+        tracing::warn!("SSO: el IdP manda los grupos aparte (overage); no se tocan los grupos");
+        return None;
+    }
+    let valores = payload.get(claim)?.as_array()?;
+    Some(
+        valores
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .take(500)
+            .collect(),
+    )
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -124,24 +173,7 @@ where
         let issuer_url = cfg.issuer_url.as_deref().ok_or(SsoError::NoConfigurado)?;
         let client_id = cfg.client_id.as_deref().ok_or(SsoError::NoConfigurado)?;
 
-        let cacheado = DISCOVERY.lock().ok().and_then(|c| {
-            c.as_ref()
-                .filter(|(url, cuando, _)| url == issuer_url && cuando.elapsed() < TTL_DISCOVERY)
-                .map(|(_, _, m)| m.clone())
-        });
-        let metadata = match cacheado {
-            Some(m) => m,
-            None => {
-                let issuer = IssuerUrl::new(issuer_url.to_string()).map_err(|e| SsoError::Protocolo(e.to_string()))?;
-                let m = CoreProviderMetadata::discover_async(issuer, &http_idp()?)
-                    .await
-                    .map_err(|e| SsoError::Protocolo(e.to_string()))?;
-                if let Ok(mut c) = DISCOVERY.lock() {
-                    *c = Some((issuer_url.to_string(), std::time::Instant::now(), m.clone()));
-                }
-                m
-            }
-        };
+        let metadata = metadatos(issuer_url).await?;
         // `from_provider_metadata` deja `token_url` en `EndpointMaybeSet`
         // (viene de un `Option` del documento de discovery) — se fija acá
         // explícito a `EndpointSet`, requisito de tipos de `exchange_code`
@@ -207,6 +239,7 @@ where
             .claims(&client.id_token_verifier(), &Nonce::new(estado.nonce))
             .map_err(|e| SsoError::Protocolo(e.to_string()))?;
 
+        let grupos = grupos_del_token(&id_token.to_string(), &cfg.groups_claim);
         let sub = claims.subject().to_string();
         let email = claims.email().map(|e| e.to_string());
         let email_verified = claims.email_verified().unwrap_or(false);
@@ -239,7 +272,85 @@ where
             EventoAuditoria::nuevo(AuditEventType::SsoLoginSucceeded, Some(user_id)).con_sujeto("user", user_id),
         ));
 
-        Ok(ResultadoCallback::Login(user))
+        Ok(ResultadoCallback::Login(user, grupos))
+    }
+
+    /// spec/15 §4.2 (#55): OIDC Back-Channel Logout 1.0. Verifica el
+    /// `logout_token` (firma contra el JWKS del IdP, `iss`, `aud`, `iat`
+    /// reciente, evento `backchannel-logout`, sin `nonce`, con `sub`) y
+    /// devuelve el usuario vinculado a ese `sub` (o `None` si no hay). El
+    /// anti-replay por `jti` lo hace quien llama.
+    pub async fn verificar_logout_token(&self, token: &str) -> Result<(Option<Uuid>, String), DomainError> {
+        let cfg = self.config.obtener().await?;
+        let issuer = cfg.issuer_url.as_deref().ok_or(SsoError::NoConfigurado)?;
+        let client_id = cfg.client_id.as_deref().ok_or(SsoError::NoConfigurado)?;
+        let metadata = metadatos(issuer).await?;
+        let jwks = serde_json::to_value(metadata.jwks()).map_err(|e| SsoError::Protocolo(e.to_string()))?;
+        let claims = super::jwt::verificar(token, &jwks).map_err(SsoError::Protocolo)?;
+        let texto = |k: &str| claims.get(k).and_then(|v| v.as_str());
+        let ahora = OffsetDateTime::now_utc().unix_timestamp();
+        let iat = claims.get("iat").and_then(|v| v.as_i64()).unwrap_or(0);
+        let valido = texto("iss").map(|i| i.trim_end_matches('/')) == Some(issuer.trim_end_matches('/'))
+            && super::jwt::audiencia_incluye(&claims, client_id)
+            && (ahora - iat).abs() < 300
+            && claims.get("exp").and_then(|v| v.as_i64()).is_none_or(|exp| exp > ahora)
+            && claims.get("nonce").is_none()
+            && claims
+                .get("events")
+                .and_then(|e| e.get("http://schemas.openid.net/event/backchannel-logout"))
+                .is_some();
+        let (Some(sub), Some(jti), true) = (texto("sub"), texto("jti"), valido) else {
+            return Err(SsoError::Protocolo("logout_token inválido".into()).into());
+        };
+        let user = self.identities.buscar_user_id_por_identidad(PROVIDER, sub).await?;
+        Ok((user, jti.to_string()))
+    }
+
+    /// #56: verifica un Security Event Token (RFC 8417) que el IdP empuja por
+    /// SSF (RFC 8935): firma con el JWKS del IdP, `iss` = issuer configurado,
+    /// `aud` incluye el client_id, `iat` de hace menos de 5 min y con `jti`.
+    /// Devuelve los claims para que el handler lea `events` y el sujeto.
+    pub async fn verificar_set(&self, token: &str) -> Result<serde_json::Value, DomainError> {
+        let cfg = self.config.obtener().await?;
+        let issuer = cfg.issuer_url.as_deref().ok_or(SsoError::NoConfigurado)?;
+        let client_id = cfg.client_id.as_deref().ok_or(SsoError::NoConfigurado)?;
+        let metadata = metadatos(issuer).await?;
+        let jwks = serde_json::to_value(metadata.jwks()).map_err(|e| SsoError::Protocolo(e.to_string()))?;
+        let claims = super::jwt::verificar(token, &jwks).map_err(SsoError::Protocolo)?;
+        let ahora = OffsetDateTime::now_utc().unix_timestamp();
+        let iat = claims.get("iat").and_then(|v| v.as_i64()).unwrap_or(0);
+        let valido = claims.get("iss").and_then(|v| v.as_str()).map(|i| i.trim_end_matches('/')) == Some(issuer.trim_end_matches('/'))
+            && super::jwt::audiencia_incluye(&claims, client_id)
+            && (ahora - iat).abs() < 300
+            && claims.get("jti").and_then(|v| v.as_str()).is_some()
+            && claims.get("events").and_then(|e| e.as_object()).is_some_and(|e| !e.is_empty());
+        if !valido {
+            return Err(SsoError::Protocolo("SET inválido".into()).into());
+        }
+        Ok(claims)
+    }
+
+    /// #56: la cuenta del sujeto de un SET (`iss_sub` por la identidad SSO
+    /// vinculada; `email` por el email de la cuenta, sólo si ya tiene esa
+    /// identidad SSO — un IdP no puede apagar cuentas que no maneja).
+    pub async fn usuario_de_sujeto(&self, sujeto: &serde_json::Value) -> Result<Option<Uuid>, DomainError> {
+        let cfg = self.config.obtener().await?;
+        let issuer = cfg.issuer_url.as_deref().unwrap_or("").trim_end_matches('/').to_string();
+        let texto = |k: &str| sujeto.get(k).and_then(|v| v.as_str());
+        match texto("format") {
+            Some("iss_sub") if texto("iss").map(|i| i.trim_end_matches('/')) == Some(issuer.as_str()) => {
+                let Some(sub) = texto("sub") else { return Ok(None) };
+                Ok(self.identities.buscar_user_id_por_identidad(PROVIDER, sub).await?)
+            }
+            Some("email") => {
+                let Some(email) = texto("email") else { return Ok(None) };
+                let Some(user) = self.usuarios.buscar_por_email(email).await? else {
+                    return Ok(None);
+                };
+                Ok(self.identities.tiene_identidad(user.id, PROVIDER).await?.then_some(user.id))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// QA-31: vincula la identidad del IdP a la cuenta que pidió el flujo

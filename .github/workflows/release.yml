@@ -14,6 +14,7 @@
 # Se compila y publica:
 #   - Windows: MSI + ZIP portable (`build-windows.ps1`, el mismo script local)
 #   - Linux:   AppImage + .deb + .rpm (`build-linux.sh`)
+#   - Flatpak: reempaquetado del .deb (#70); opcional, no frena la Release
 #   - macOS:   .dmg + .app (Apple Silicon) y la extensión de Safari, sin
 #              firma de Apple (pendientes #82/#87)
 #   - CLI de administración (`ellkan-cli`) para Windows y Linux
@@ -233,6 +234,39 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
+          path: salida/*
+          if-no-files-found: error
+
+  # Pendiente #70: Flatpak a partir del .deb del job de Linux (mismo binario).
+  flatpak:
+    if: needs.version.outputs.seguir == 'true'
+    name: Linux (Flatpak)
+    needs: [version, linux]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.numero }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: linux
+      - name: flatpak-builder y runtime de GNOME
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.gnome.Platform//47 org.gnome.Sdk//47
+      - name: Construir el bundle
+        run: |
+          cp -v "linux/Ellkan_${VERSION}_amd64.deb" app-escritorio/linuxOS/flatpak/ellkan.deb
+          flatpak-builder --user --repo=repo --force-clean build app-escritorio/linuxOS/flatpak/com.ellkan.desktop.yml
+          mkdir -p salida
+          flatpak build-bundle repo "salida/Ellkan_${VERSION}_x86_64.flatpak" com.ellkan.desktop
+          ls -l salida
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flatpak
           path: salida/*
           if-no-files-found: error
 
@@ -490,8 +524,13 @@ jobs:
 
   publicar:
     name: Publicar la Release
-    needs: [version, windows, linux, macos, safari, extension, docker]
-    if: needs.version.outputs.publicar == 'true'
+    needs: [version, windows, linux, flatpak, macos, safari, extension, docker]
+    # El Flatpak es opcional: si falla, la Release sale igual sin él.
+    if: >-
+      !cancelled() && needs.version.outputs.publicar == 'true' &&
+      needs.windows.result == 'success' && needs.linux.result == 'success' &&
+      needs.macos.result == 'success' && needs.safari.result == 'success' &&
+      needs.extension.result == 'success' && needs.docker.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

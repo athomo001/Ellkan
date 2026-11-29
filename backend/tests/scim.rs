@@ -274,3 +274,80 @@ async fn revocar_token_scim_lo_invalida_de_inmediato() {
         "el listado debe reflejar que quedó revocado"
     );
 }
+
+/// #55: SCIM `/Groups`: crear con miembros, filtrar por nombre, agregar y
+/// quitar por PATCH (forma de Entra), y borrar (los miembros salen).
+#[tokio::test]
+async fn ciclo_de_grupos_scim() {
+    let entorno = common::levantar().await;
+    let admin = common::registrar(&entorno, "admin@test.ellkan").await;
+    common::promover_admin(&entorno.pool, admin.user_id).await;
+    let sesion_admin = common::login(&entorno, &admin).await;
+    let token = crear_token_scim(&entorno, sesion_admin).await;
+    let ana = common::registrar(&entorno, "ana@test.ellkan").await;
+    let beto = common::registrar(&entorno, "beto@test.ellkan").await;
+    let url = format!("{}/scim/v2/Groups", entorno.base);
+
+    let resp = entorno
+        .cliente
+        .post(&url)
+        .bearer_auth(&token)
+        .json(&json!({ "displayName": "Ventas", "externalId": "okta-g1", "members": [{ "value": ana.user_id }] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201, "{:?}", resp.text().await);
+    let grupo: Value = resp.json().await.unwrap();
+    let id = grupo["id"].as_str().unwrap().to_string();
+    assert_eq!(grupo["members"].as_array().unwrap().len(), 1);
+
+    let lista: Value = entorno
+        .cliente
+        .get(&url)
+        .query(&[("filter", "displayName eq \"Ventas\"")])
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(lista["totalResults"], 1);
+
+    let resp = entorno
+        .cliente
+        .patch(format!("{url}/{id}"))
+        .bearer_auth(&token)
+        .json(&json!({ "Operations": [
+            { "op": "add", "path": "members", "value": [{ "value": beto.user_id }] },
+            { "op": "remove", "path": format!("members[value eq \"{}\"]", ana.user_id) },
+            { "op": "replace", "path": "displayName", "value": "Ventas LATAM" }
+        ] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "{:?}", resp.text().await);
+    let grupo: Value = resp.json().await.unwrap();
+    assert_eq!(grupo["displayName"], "Ventas LATAM");
+    let miembros: Vec<&str> = grupo["members"].as_array().unwrap().iter().map(|m| m["value"].as_str().unwrap()).collect();
+    assert_eq!(miembros, vec![beto.user_id.to_string().as_str()]);
+
+    let resp = entorno.cliente.delete(format!("{url}/{id}")).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(resp.status(), 204);
+    let resp = entorno.cliente.get(format!("{url}/{id}")).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(resp.status(), 404);
+    let quedan: (i64,) = sqlx::query_as("select count(*) from group_members where group_id = $1::uuid")
+        .bind(&id)
+        .fetch_one(&entorno.pool)
+        .await
+        .unwrap();
+    assert_eq!(quedan.0, 0);
+
+    // Un grupo armado a mano no es visible por SCIM.
+    let manual: (uuid::Uuid,) = sqlx::query_as("insert into groups (name) values ('Manual') returning id")
+        .fetch_one(&entorno.pool)
+        .await
+        .unwrap();
+    let resp = entorno.cliente.get(format!("{url}/{}", manual.0)).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(resp.status(), 404);
+}

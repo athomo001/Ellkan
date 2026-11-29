@@ -32,6 +32,8 @@ pkg/
 # contenido cambia según el último `BROWSER` usado (chrome vs firefox), así
 # que trackearlo sólo generaba diffs enormes y sin sentido.
 /extension/dist/
+/extension/dist-e2e/
+/extension/e2e/resultados/
 # QA-42: los instalables (`.zip`/`.xpi`/`.crx`) tampoco se versionan — los
 # publica `release.yml` como assets de cada Release, con SBOM y procedencia.
 /extension/ellkan-*.zip

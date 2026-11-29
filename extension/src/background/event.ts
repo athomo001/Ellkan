@@ -14,6 +14,7 @@ import { LockService } from './services/lock-service';
 import { appEscritorioDisponible } from './transporte';
 import { abrirApp, conectarConApp, estadoApp } from './services/modo-app';
 import { hrefDelRemitente, revelarSiCorrespondeALaPagina, rutaPermitida } from './rutas-permitidas';
+import { coincidenciasE2E, secretoE2E } from './e2e-fixture';
 
 type Handler = (payload: unknown) => Promise<unknown>;
 
@@ -53,16 +54,19 @@ const rutas: Record<string, Handler> = {
 function rutasDeContent(port: chrome.runtime.Port): Record<string, Handler> {
 	const urlRemitente = port.sender?.url;
 	const href = (payload: unknown) => hrefDelRemitente((payload as { href?: unknown } | undefined)?.href, urlRemitente);
+	// #83/#84: en el build e2e (`ELLKAN_E2E=1`, nunca empaquetado) las
+	// coincidencias y el secreto salen de un fixture; el resto del camino
+	// (puerto, anti-spoofing, revalidación por página) es el real.
+	const e2e = typeof __ELLKAN_E2E__ !== 'undefined' && __ELLKAN_E2E__;
+	const buscar = (href: string | undefined) =>
+		e2e ? Promise.resolve(href ? coincidenciasE2E(href) : []) : AutofillController.buscarCoincidencias({ href });
 	return {
-		AUTOFILL_BUSCAR: (payload) => AutofillController.buscarCoincidencias({ href: href(payload) }),
+		AUTOFILL_BUSCAR: (payload) => buscar(href(payload)),
 		VAULT_REVELAR_SECRETO: (payload) => {
 			const resourceId = (payload as { resourceId?: unknown } | undefined)?.resourceId;
 			if (typeof resourceId !== 'string' || !resourceId) throw new Error('falta resourceId');
-			return revelarSiCorrespondeALaPagina(
-				resourceId,
-				href(payload),
-				(href) => AutofillController.buscarCoincidencias({ href }),
-				() => VaultController.revelarSecreto({ resourceId })
+			return revelarSiCorrespondeALaPagina(resourceId, href(payload), buscar, () =>
+				e2e ? Promise.resolve(secretoE2E(resourceId)) : VaultController.revelarSecreto({ resourceId })
 			);
 		},
 		VAULT_CREAR: rutas.VAULT_CREAR

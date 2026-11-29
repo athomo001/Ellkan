@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update directory_sync_config\n                  set sync_cursor = $1, last_full_sync_at = case when $2 then now() else last_full_sync_at end\n                where organization_id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cfcef3ada4756b5deaae7654b135f0136b202d3a4357dd263d0f6c38b1b6baba"
+}

@@ -27,7 +27,10 @@ pub fn spawn(estado: AppState) {
                     continue;
                 }
             }
-            let resultado = super::handlers::servicio(&estado).aplicar(None, false).await;
+            // #53: incremental entre reconciliaciones completas.
+            let servicio = super::handlers::servicio(&estado);
+            let completa = servicio.config().await.map(|c| c.toca_completa()).unwrap_or(true);
+            let resultado = servicio.aplicar_con(None, false, !completa).await;
             let error = match &resultado {
                 Ok(r) if r.aborted => Some(format!(
                     "corrida abortada: desactivaría {} cuentas (más que el tope); revisá el dry-run y aplicá a mano si es correcto",

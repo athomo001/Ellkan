@@ -8,6 +8,8 @@ pub struct SsoConfig {
     pub issuer_url: Option<String>,
     pub client_id: Option<String>,
     pub jit_provisioning_enabled: bool,
+    /// #55: claim del id_token con los grupos.
+    pub groups_claim: String,
 }
 
 #[derive(Debug, Clone)]
