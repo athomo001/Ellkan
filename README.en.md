@@ -7,7 +7,7 @@
 <p align="center"><a href="README.md">Español</a> · <b>English</b> (this file)</p>
 
 <p align="center">
-  <a href="https://www.buymeacoffee.com/athomo"><img alt="Buy Me a Coffee" height="60" src="https://img.buymeacoffee.com/button-api/?text=Buy%20Me%20a%20Coffee&emoji=&slug=athomo&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff"></a>
+  <a href="https://github.com/sponsors/athomo001"><img src="https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub Sponsors" /></a>
 </p>
 
 **Ellkan** — from Mapudungun *elkan*, "to hide, to conceal."
