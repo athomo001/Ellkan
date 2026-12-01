@@ -59,7 +59,10 @@ modules:
         done
       - |
         d=$(ls usr/share/applications/*.desktop | head -1)
-        sed -e 's/^Exec=.*/Exec=ellkan-desktop %u/' -e 's/^Icon=.*/Icon=com.ellkan.desktop/' "$d" > com.ellkan.desktop.desktop
+        # appstreamcli compose falla (no-valid-category) si el .desktop no trae
+        # una categoría principal: se fuerza aunque el .deb venga sin ella.
+        sed -e 's/^Exec=.*/Exec=ellkan-desktop %u/' -e 's/^Icon=.*/Icon=com.ellkan.desktop/' -e '/^Categories=/d' "$d" > com.ellkan.desktop.desktop
+        echo 'Categories=Utility;' >> com.ellkan.desktop.desktop
         grep -q '^MimeType=' com.ellkan.desktop.desktop || echo 'MimeType=x-scheme-handler/ellkan;' >> com.ellkan.desktop.desktop
         install -Dm644 com.ellkan.desktop.desktop /app/share/applications/com.ellkan.desktop.desktop
       - install -Dm644 com.ellkan.desktop.metainfo.xml /app/share/metainfo/com.ellkan.desktop.metainfo.xml
