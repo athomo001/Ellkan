@@ -7,6 +7,7 @@
 //! soporte todavía para que ambos aprovisionen simultáneamente sin
 //! pisarse (ningún caso de uso real de v1 combina los dos a la vez).
 
+pub mod diagnostico;
 pub mod dto;
 pub mod handlers;
 pub mod job;

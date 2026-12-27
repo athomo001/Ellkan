@@ -2240,6 +2240,7 @@ dependencies = [
  "reqwest 0.13.4",
  "ring",
  "rustls",
+ "rustls-native-certs",
  "secrecy",
  "serde",
  "serde_json",

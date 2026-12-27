@@ -915,6 +915,7 @@ pub fn construir_router(estado: AppState) -> Router {
 
     let admin_directory_sync_router = Router::new()
         .route("/config", get(directory_sync::handlers::config).put(directory_sync::handlers::actualizar_config))
+        .route("/test", post(directory_sync::handlers::probar))
         .route("/dry-run", post(directory_sync::handlers::dry_run))
         .route("/apply", post(directory_sync::handlers::aplicar));
 

@@ -1346,6 +1346,28 @@ const es = {
 			tokenGenerado: 'Token generado — copialo ahora, no se vuelve a mostrar:'
 		},
 		directorySync: {
+			tipo: 'Tipo de directorio',
+			tipos: { ad: 'Active Directory', openldap: 'OpenLDAP', otro: 'Otro' },
+			tipoAviso: 'Ya hubo una sincronización: cambiar el tipo cambia el atributo de ID externo y las cuentas existentes dejarían de reconocerse.',
+			ca: 'Certificado de la CA interna (opcional)',
+			caHint: 'Sólo si el directorio usa un certificado de una CA propia (archivo PEM).',
+			caCargada: 'CA cargada. Se suma a las del sistema.',
+			caQuitar: 'Quitar CA',
+			avanzado: 'Avanzado',
+			probar: 'Probar conexión',
+			probarUsuario: 'Probar un usuario (usuario o correo)',
+			buscar: 'Buscar',
+			pasos: { network: 'Red', tls: 'Cifrado', bind: 'Cuenta de servicio', base: 'Base de usuarios', users: 'Personas', user: 'Usuario' },
+			ayudas: {
+				network: 'No se llega al servidor: revisa el nombre, el puerto y el firewall.',
+				tls: 'No se pudo cifrar: revisa el certificado; si es de una CA propia, cárgala arriba.',
+				bind: 'El directorio rechazó la cuenta: revisa el DN y la contraseña.',
+				base: 'La base no existe o la cuenta no puede verla.',
+				users: 'No se encontraron personas: revisa la base, la clase y el filtro.',
+				user: 'No se encontró exactamente una persona con ese usuario.'
+			},
+			deshabilitado: 'La cuenta está deshabilitada, vencida o bloqueada: no podría entrar.',
+			sinAtributos: 'Le falta el correo o el ID externo: revisa el mapeo de atributos.',
 			fuentesHint:
 				'Fuentes de grupos (opcional): varias a la vez, por ejemplo grupos de AD, departamento y OU. Cada grupo queda atado al objeto del directorio: si allá se renombra, acá se renombra el mismo grupo. Quien entra a un grupo que ya comparte contraseñas queda pendiente hasta que un manager del grupo abre Ellkan. Sin fuentes, se usa el atributo de arriba.',
 			fuente: 'Fuente',

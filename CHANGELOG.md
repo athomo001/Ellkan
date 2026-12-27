@@ -6,6 +6,13 @@ Registro de cambios de Ellkan. Formato basado en [Keep a Changelog](https://keep
 
 ## [Sin publicar]
 
+### Directorio (LDAP / Active Directory) más fácil de configurar
+
+- **Tipo de directorio** (Active Directory, OpenLDAP u otro): al elegirlo se rellenan la clase de usuario, el filtro y los atributos.
+- **Probar conexión y probar un usuario** con lo que está en el formulario, sin guardar: muestra en qué paso falla (red, cifrado, cuenta, base, personas). La contraseña guardada sólo se envía al servidor para el que se guardó.
+- **Certificado de una CA interna:** se carga desde la pantalla y se suma a las del sistema; ya no hace falta desactivar la verificación TLS.
+- **Active Directory:** `objectGUID` (binario) sirve como identificador; antes la sincronización no lo podía leer.
+
 ### Seguridad y privacidad
 
 - **Se podía entrar sin clave a cuentas SSO, SCIM o LDAP recién creadas (ELK-01, crítico):** las cuentas creadas por SSO, SCIM o LDAP que todavía no habían configurado sus claves tenían una clave de relleno con la que se podía armar una firma válida sin conocer ninguna clave privada, y entrar a la cuenta. El login, la verificación por firma de la app de escritorio y la consulta de estado de cuenta ahora usan la verificación estricta de Ed25519, que rechaza esas claves y firmas. Test de regresión con la firma forjada.

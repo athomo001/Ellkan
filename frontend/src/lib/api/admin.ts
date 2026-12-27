@@ -288,6 +288,13 @@ export interface DirectorySyncConfig {
 	last_auto_sync_error: string | null;
 	/** spec/15 §6 (#54). */
 	group_sources: FuenteGrupos[];
+	ca_pem: string | null;
+}
+export interface DiagnosticoDirectorio {
+	ok: boolean;
+	steps: { name: 'network' | 'tls' | 'bind' | 'base' | 'users' | 'user'; ok: boolean; detail: string | null }[];
+	users: number | null;
+	user: { dn: string; external_id: string | null; email: string | null; display_name: string | null; disabled: boolean } | null;
 }
 /** spec/15 §6.1 (#54): una fuente de grupos del directorio. */
 export interface FuenteGrupos {
@@ -298,6 +305,8 @@ export interface FuenteGrupos {
 	deny: string[];
 }
 export interface DirectorySyncConfigUpdate {
+	/** Ausente = sin cambio; vacío = quitar la CA. */
+	ca_pem?: string;
 	ldap_url?: string;
 	bind_dn?: string;
 	bind_password?: string;
@@ -336,6 +345,8 @@ export interface ResultadoSync {
 export const directorySyncApi = {
 	obtenerConfig: () => api.get<DirectorySyncConfig>('/admin/directory-sync/config'),
 	actualizarConfig: (c: DirectorySyncConfigUpdate) => api.put<DirectorySyncConfig>('/admin/directory-sync/config', c),
+	probar: (c: DirectorySyncConfigUpdate & { login?: string }) =>
+		api.post<DiagnosticoDirectorio>('/admin/directory-sync/test', c),
 	dryRun: () => api.post<ResultadoSync>('/admin/directory-sync/dry-run'),
 	aplicar: () => api.post<ResultadoSync>('/admin/directory-sync/apply'),
 	/** §2.5: aplicar aunque supere el tope de bajas (después de ver el dry-run). */

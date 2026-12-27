@@ -6,9 +6,12 @@
 //! nunca puede exponer credenciales del directorio (`userPassword` y
 //! equivalentes), verificado en código, no confiado a la configuración.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry};
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
 use uuid::Uuid;
 
 use crate::audit::models::{AuditEventType, EventoAuditoria};
@@ -77,8 +80,80 @@ async fn id_estable_de_dn(ldap: &mut ldap3::Ldap, dn: &str) -> Option<String> {
         .map(|b| format!("guid:{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()))
 }
 
+/// `objectGUID` de Active Directory es binario: se guarda en hexadecimal.
+fn es_guid(campo: &str) -> bool {
+    campo.eq_ignore_ascii_case("objectGUID")
+}
+
+/// Identificador de la persona según el atributo mapeado.
+pub(crate) fn id_externo(se: &SearchEntry, campo: &str) -> Option<String> {
+    let texto = se.attrs.get(campo).and_then(|v| v.first());
+    if !es_guid(campo) {
+        return texto.cloned();
+    }
+    // Un GUID cuyos bytes forman UTF-8 válido llega como texto.
+    let bytes = se
+        .bin_attrs
+        .get(campo)
+        .and_then(|v| v.first())
+        .map(Vec::as_slice)
+        .or_else(|| texto.map(|t| t.as_bytes()))?;
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Condición de filtro que encuentra a esa persona por su identificador.
+/// `None` si el valor guardado no tiene la forma que pide el atributo.
+pub(crate) fn condicion_id(campo: &str, valor: &str) -> Option<String> {
+    if !es_guid(campo) {
+        return Some(format!("({}={})", escapar_filtro_ldap(campo), escapar_filtro_ldap(valor)));
+    }
+    if valor.len() != 32 || !valor.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bytes: String = valor.as_bytes().chunks(2).map(|p| format!("\\{}{}", p[0] as char, p[1] as char)).collect();
+    Some(format!("({campo}={bytes})"))
+}
+
+/// Certificados de una CA en PEM. Falla si no hay ninguno legible.
+pub(crate) fn certificados_de(pem: &str) -> Result<Vec<CertificateDer<'static>>, DirectorySyncError> {
+    let certificados: Result<Vec<_>, _> = CertificateDer::pem_slice_iter(pem.as_bytes()).collect();
+    match certificados {
+        Ok(c) if !c.is_empty() && pem.len() <= 64 * 1024 => Ok(c),
+        _ => Err(DirectorySyncError::CaInvalida),
+    }
+}
+
+/// Abre la conexión cifrada, sin bind. La CA propia se suma a las del
+/// sistema, no las reemplaza.
+pub(crate) async fn abrir_ldap(url: &str, ca_pem: Option<&str>) -> Result<ldap3::Ldap, DirectorySyncError> {
+    let insegura = std::env::var("ELLKAN_DIRECTORY_SYNC_INSECURE_TLS").is_ok();
+    let mut settings = LdapConnSettings::new()
+        .set_starttls(url.starts_with("ldap://"))
+        .set_conn_timeout(Duration::from_secs(10))
+        // Sólo para el LDAP de prueba (certificado autofirmado).
+        .set_no_tls_verify(insegura);
+
+    if let Some(pem) = ca_pem.filter(|_| !insegura) {
+        let mut raices = rustls::RootCertStore::empty();
+        raices.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+        for certificado in certificados_de(pem)? {
+            raices.add(certificado).map_err(|_| DirectorySyncError::CaInvalida)?;
+        }
+        let tls = rustls::ClientConfig::builder().with_root_certificates(raices).with_no_client_auth();
+        settings = settings.set_config(Arc::new(tls));
+    }
+
+    let (conn, ldap) = LdapConnAsync::with_settings(settings, url)
+        .await
+        .map_err(|e| DirectorySyncError::Ldap(e.to_string()))?;
+    ldap3::drive!(conn);
+    Ok(ldap)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DirectorySyncError {
+    #[error("el certificado de la CA no es un PEM válido")]
+    CaInvalida,
     #[error("directory sync no está configurado")]
     NoConfigurado,
     #[error("la conexión LDAP debe usar TLS o StartTLS — configurá ldaps:// o require_starttls=true")]
@@ -117,7 +192,7 @@ pub fn escapar_filtro_ldap(valor: &str) -> String {
     salida
 }
 
-fn validar_mapeo(mapping: &std::collections::BTreeMap<String, String>) -> Result<(), DirectorySyncError> {
+pub(crate) fn validar_mapeo(mapping: &std::collections::BTreeMap<String, String>) -> Result<(), DirectorySyncError> {
     for atributo in mapping.values() {
         if ATRIBUTOS_PROHIBIDOS.contains(&atributo.to_lowercase().as_str()) {
             return Err(DirectorySyncError::AtributoProhibido(atributo.clone()));
@@ -126,7 +201,7 @@ fn validar_mapeo(mapping: &std::collections::BTreeMap<String, String>) -> Result
     Ok(())
 }
 
-fn validar_tls(cfg: &DirectorySyncConfig) -> Result<(), DirectorySyncError> {
+pub(crate) fn validar_tls(cfg: &DirectorySyncConfig) -> Result<(), DirectorySyncError> {
     let url = cfg.ldap_url.as_deref().ok_or(DirectorySyncError::NoConfigurado)?;
     if url.starts_with("ldaps://") {
         return Ok(());
@@ -158,17 +233,7 @@ pub(crate) async fn conectar_ldap(
         .map_err(|_| DirectorySyncError::Ldap("no se pudo descifrar la credencial de bind".into()))?;
     let bind_password = String::from_utf8(bind_password_bytes).map_err(|_| DirectorySyncError::Ldap("credencial inválida".into()))?;
 
-    let settings = LdapConnSettings::new()
-        .set_starttls(url.starts_with("ldap://"))
-        .set_conn_timeout(Duration::from_secs(10))
-        // Sólo para el LDAP de prueba de esta fase (certificado
-        // autofirmado) — producción necesita un certificado válido.
-        .set_no_tls_verify(std::env::var("ELLKAN_DIRECTORY_SYNC_INSECURE_TLS").is_ok());
-
-    let (conn, mut ldap) = LdapConnAsync::with_settings(settings, url)
-        .await
-        .map_err(|e| DirectorySyncError::Ldap(e.to_string()))?;
-    ldap3::drive!(conn);
+    let mut ldap = abrir_ldap(url, cfg.ca_pem.as_deref()).await?;
 
     ldap.simple_bind(bind_dn, &bind_password)
         .await
@@ -266,6 +331,17 @@ where
         )));
 
         self.config().await
+    }
+
+    /// `None` = sin cambio; vacío = quitar la CA.
+    pub async fn actualizar_ca(&self, ca_pem: Option<String>) -> Result<(), DomainError> {
+        let Some(pem) = ca_pem else { return Ok(()) };
+        let pem = pem.trim();
+        if !pem.is_empty() {
+            certificados_de(pem)?;
+        }
+        self.config.actualizar_ca((!pem.is_empty()).then_some(pem)).await?;
+        Ok(())
     }
 
     /// spec/15 §3.2 (#52): política de verificación. Lo que no viene queda
@@ -417,7 +493,7 @@ where
         let mut entradas = Vec::new();
         for r in resultados {
             let se = SearchEntry::construct(r);
-            let external_id = se.attrs.get(&campo_external_id).and_then(|v| v.first()).cloned();
+            let external_id = id_externo(&se, &campo_external_id);
             let email = se.attrs.get(&campo_email).and_then(|v| v.first()).cloned();
             let nombre = se.attrs.get(&campo_nombre).and_then(|v| v.first()).cloned();
             let mut grupos: Vec<GrupoExterno> = Vec::new();
@@ -749,6 +825,30 @@ mod tests {
         let escapado = escapar_filtro_ldap(intento_de_inyeccion);
         assert!(!escapado.contains(')'), "el paréntesis de cierre debe quedar escapado, no crudo");
         assert!(!escapado.contains('('), "el paréntesis de apertura debe quedar escapado, no crudo");
+    }
+
+    #[test]
+    fn object_guid_binario_va_y_vuelve() {
+        let bytes: Vec<u8> = vec![0x28, 0x2a, 0xff, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        let se = SearchEntry {
+            dn: "cn=ana".into(),
+            attrs: Default::default(),
+            bin_attrs: [("objectGUID".to_string(), vec![bytes])].into(),
+        };
+        let id = id_externo(&se, "objectGUID").unwrap();
+        assert_eq!(id, "282aff000102030405060708090a0b0c");
+        assert_eq!(
+            condicion_id("objectGUID", &id).unwrap(),
+            "(objectGUID=\\28\\2a\\ff\\00\\01\\02\\03\\04\\05\\06\\07\\08\\09\\0a\\0b\\0c)"
+        );
+        assert_eq!(condicion_id("objectGUID", "ana"), None);
+        assert_eq!(condicion_id("uid", "a*)").unwrap(), "(uid=a\\2a\\29)");
+    }
+
+    #[test]
+    fn ca_que_no_es_pem_se_rechaza() {
+        assert!(certificados_de("no soy un certificado").is_err());
+        assert!(certificados_de("").is_err());
     }
 
     #[test]

@@ -321,3 +321,49 @@ async fn sync_groups_crea_grupo_gestionado_agrega_miembro_y_reconcilia_la_baja()
         .unwrap();
     assert!(!sigue_en_el_viejo.0, "la reconciliación debe sacar a carol del grupo gestionado que ya no aplica");
 }
+
+async fn probar(entorno: &common::Entorno, sesion: uuid::Uuid, url: &str, clave: Option<&str>) -> (u16, Value) {
+    let resp = entorno
+        .cliente
+        .post(format!("{}/admin/directory-sync/test", entorno.base))
+        .bearer_auth(sesion)
+        .json(&json!({
+            "ldap_url": url,
+            "bind_dn": "cn=admin,dc=ellkan-test,dc=example",
+            "bind_password": clave,
+            "base_dn": "ou=people,dc=ellkan-test,dc=example",
+            "attribute_mapping": { "external_id": "uid", "email": "mail", "display_name": "cn" },
+            "login": "carol",
+        }))
+        .send()
+        .await
+        .unwrap();
+    (resp.status().as_u16(), resp.json().await.unwrap())
+}
+
+#[tokio::test]
+async fn probar_conexion_sin_guardar_dice_el_paso_que_falla_y_encuentra_al_usuario() {
+    let entorno = common::levantar().await;
+    let admin = common::registrar(&entorno, "admin@test.ellkan").await;
+    common::promover_admin(&entorno.pool, admin.user_id).await;
+    let sesion = common::login(&entorno, &admin).await;
+
+    let (status, cuerpo) = probar(&entorno, sesion, &ldap_url(), Some("admin_password")).await;
+    assert_eq!(status, 200, "{cuerpo:?}");
+    assert_eq!(cuerpo["ok"], true, "{cuerpo:?}");
+    assert_eq!(cuerpo["user"]["email"], "carol@ellkan-test.example");
+
+    let (_, cuerpo) = probar(&entorno, sesion, &ldap_url(), Some("mala")).await;
+    assert_eq!(cuerpo["ok"], false);
+    assert_eq!(cuerpo["steps"].as_array().unwrap().last().unwrap()["name"], "bind", "{cuerpo:?}");
+
+    let guardado: (Option<String>,) = sqlx::query_as("select ldap_url from directory_sync_config").fetch_one(&entorno.pool).await.unwrap();
+    assert_eq!(guardado.0, None, "probar no guarda nada");
+
+    // La contraseña guardada nunca se manda a un servidor distinto.
+    configurar(&entorno, sesion, &ldap_url(), false).await;
+    let (status, _) = probar(&entorno, sesion, "ldaps://127.0.0.1:6360", None).await;
+    assert_eq!(status, 400);
+    let (_, cuerpo) = probar(&entorno, sesion, &ldap_url(), None).await;
+    assert_eq!(cuerpo["ok"], true, "{cuerpo:?}");
+}

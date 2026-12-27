@@ -1329,6 +1329,28 @@ const en: Diccionario = {
 			tokenGenerado: 'Token generated — copy it now, it will not be shown again:'
 		},
 		directorySync: {
+			tipo: 'Directory type',
+			tipos: { ad: 'Active Directory', openldap: 'OpenLDAP', otro: 'Other' },
+			tipoAviso: 'A sync already ran: changing the type changes the external ID attribute and existing accounts would no longer be recognized.',
+			ca: 'Internal CA certificate (optional)',
+			caHint: 'Only if the directory uses a certificate from your own CA (PEM file).',
+			caCargada: 'CA loaded. It is added to the system ones.',
+			caQuitar: 'Remove CA',
+			avanzado: 'Advanced',
+			probar: 'Test connection',
+			probarUsuario: 'Test a user (username or email)',
+			buscar: 'Search',
+			pasos: { network: 'Network', tls: 'Encryption', bind: 'Service account', base: 'User base', users: 'People', user: 'User' },
+			ayudas: {
+				network: 'The server is unreachable: check the name, port and firewall.',
+				tls: 'Could not encrypt: check the certificate; if it comes from your own CA, load it above.',
+				bind: 'The directory rejected the account: check the DN and password.',
+				base: 'The base does not exist or the account cannot see it.',
+				users: 'No people found: check the base, object class and filter.',
+				user: 'Did not find exactly one person with that username.'
+			},
+			deshabilitado: 'The account is disabled, expired or locked: it could not sign in.',
+			sinAtributos: 'Missing email or external ID: check the attribute mapping.',
 			fuentesHint:
 				'Group sources (optional): several at once, e.g. AD groups, department and OU. Each group is tied to the directory object: if it is renamed there, the same group is renamed here. Whoever joins a group that already shares passwords stays pending until a group manager opens Ellkan. With no sources, the attribute above is used.',
 			fuente: 'Source',

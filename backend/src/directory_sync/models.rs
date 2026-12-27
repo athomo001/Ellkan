@@ -45,6 +45,8 @@ pub struct DirectorySyncConfig {
     pub sync_cursor: Option<String>,
     pub last_full_sync_at: Option<OffsetDateTime>,
     pub full_reconcile_interval_hours: i32,
+    /// CA propia del directorio en PEM, además de las del sistema.
+    pub ca_pem: Option<String>,
 }
 
 impl DirectorySyncConfig {
@@ -134,6 +136,7 @@ impl Default for DirectorySyncConfig {
             sync_cursor: None,
             last_full_sync_at: None,
             full_reconcile_interval_hours: 6,
+            ca_pem: None,
         }
     }
 }

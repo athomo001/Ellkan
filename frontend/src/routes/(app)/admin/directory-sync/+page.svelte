@@ -4,7 +4,13 @@
 	import Card from '#lib/components/Card.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import TextField from '#lib/components/TextField.svelte';
-	import { directorySyncApi, type ResultadoSync, type FuenteGrupos } from '#lib/api/admin';
+	import {
+		directorySyncApi,
+		type DiagnosticoDirectorio,
+		type DirectorySyncConfigUpdate,
+		type ResultadoSync,
+		type FuenteGrupos
+	} from '#lib/api/admin';
 	import { t } from '#lib/i18n';
 	import { ApiError } from '#lib/api/client';
 
@@ -66,6 +72,72 @@
 		fuentes = fuentes.filter((_, j) => j !== i);
 	}
 
+	// Valores por defecto de cada tipo de directorio: rellenan el formulario al elegirlo,
+	// nunca solos, para no cambiar una configuración ya guardada.
+	const PREAJUSTES = {
+		ad: { clase: 'user', filtro: 'objectCategory=person', id: 'objectGUID', email: 'mail', nombre: 'displayName' },
+		openldap: { clase: 'inetOrgPerson', filtro: '', id: 'entryUUID', email: 'mail', nombre: 'cn' },
+		otro: { clase: 'inetOrgPerson', filtro: '', id: 'uid', email: 'mail', nombre: 'cn' }
+	};
+	type Tipo = keyof typeof PREAJUSTES;
+	const tipo = $derived<Tipo>(
+		userObjectClass === 'user' ? 'ad' : mapeoExternalId === 'entryUUID' ? 'openldap' : 'otro'
+	);
+	function elegirTipo(t: Tipo) {
+		const p = PREAJUSTES[t];
+		userObjectClass = p.clase;
+		userFilter = p.filtro;
+		mapeoExternalId = p.id;
+		mapeoEmail = p.email;
+		mapeoDisplayName = p.nombre;
+		groupMembershipAttribute = 'memberOf';
+	}
+
+	let caPem = $state('');
+	async function leerCa(e: Event) {
+		const archivo = (e.currentTarget as HTMLInputElement).files?.[0];
+		if (archivo) caPem = await archivo.text();
+	}
+
+	let login = $state('');
+	let probando = $state(false);
+	let diagnostico = $state<DiagnosticoDirectorio | undefined>();
+	let errorPrueba = $state<string | undefined>();
+
+	function formulario(): DirectorySyncConfigUpdate {
+		const attributeMapping: Record<string, string> = {};
+		if (mapeoExternalId.trim()) attributeMapping.external_id = mapeoExternalId.trim();
+		if (mapeoEmail.trim()) attributeMapping.email = mapeoEmail.trim();
+		if (mapeoDisplayName.trim()) attributeMapping.display_name = mapeoDisplayName.trim();
+		return {
+			ldap_url: ldapUrl.trim() || undefined,
+			bind_dn: bindDn || undefined,
+			bind_password: bindPassword || undefined,
+			require_starttls: requireStarttls,
+			base_dn: baseDn || undefined,
+			user_filter: userFilter || undefined,
+			attribute_mapping: attributeMapping,
+			user_object_class: userObjectClass.trim() || 'inetOrgPerson',
+			sync_groups: syncGroups,
+			group_membership_attribute: groupMembershipAttribute.trim() || 'memberOf',
+			ca_pem: caPem
+		};
+	}
+
+	// Prueba lo que está en pantalla, sin guardarlo.
+	async function probar(usuario?: string) {
+		errorPrueba = undefined;
+		diagnostico = undefined;
+		probando = true;
+		try {
+			diagnostico = await directorySyncApi.probar({ ...formulario(), login: usuario });
+		} catch (err) {
+			errorPrueba = err instanceof ApiError ? err.message : $t.admin.comun.error;
+		} finally {
+			probando = false;
+		}
+	}
+
 	onMount(cargar);
 
 	async function cargar() {
@@ -74,6 +146,7 @@
 			const c = await directorySyncApi.obtenerConfig();
 			ldapUrl = c.ldap_url ?? '';
 			bindDn = c.bind_dn ?? '';
+			caPem = c.ca_pem ?? '';
 			requireStarttls = c.require_starttls;
 			baseDn = c.base_dn ?? '';
 			userFilter = c.user_filter ?? '';
@@ -111,22 +184,8 @@
 		guardado = false;
 		guardando = true;
 		try {
-			const attributeMapping: Record<string, string> = {};
-			if (mapeoExternalId.trim()) attributeMapping.external_id = mapeoExternalId.trim();
-			if (mapeoEmail.trim()) attributeMapping.email = mapeoEmail.trim();
-			if (mapeoDisplayName.trim()) attributeMapping.display_name = mapeoDisplayName.trim();
-
 			await directorySyncApi.actualizarConfig({
-				ldap_url: ldapUrl || undefined,
-				bind_dn: bindDn || undefined,
-				bind_password: bindPassword || undefined,
-				require_starttls: requireStarttls,
-				base_dn: baseDn || undefined,
-				user_filter: userFilter || undefined,
-				attribute_mapping: attributeMapping,
-				user_object_class: userObjectClass.trim() || 'inetOrgPerson',
-				sync_groups: syncGroups,
-				group_membership_attribute: groupMembershipAttribute.trim() || 'memberOf',
+				...formulario(),
 				directory_unreachable_policy: politicaSinRespuesta,
 				grace_seconds: Math.max(0, Math.round(graciaMinutos * 60)),
 				session_revalidate_seconds: Math.max(60, Math.round(revalidarMinutos * 60)),
@@ -175,25 +234,78 @@
 		<p>{$t.admin.comun.cargando}</p>
 	{:else}
 		<form onsubmit={guardar}>
-			<TextField label={$t.admin.directorySync.ldapUrl} bind:value={ldapUrl} />
+			<fieldset class="tipo">
+				<legend>{$t.admin.directorySync.tipo}</legend>
+				{#each ['ad', 'openldap', 'otro'] as const as op (op)}
+					<label class="check">
+						<input type="radio" name="tipo" checked={tipo === op} onchange={() => elegirTipo(op)} />
+						{$t.admin.directorySync.tipos[op]}
+					</label>
+				{/each}
+			</fieldset>
+			{#if ultimaSync}<p class="hint">{$t.admin.directorySync.tipoAviso}</p>{/if}
+
+			<TextField label={$t.admin.directorySync.ldapUrl} bind:value={ldapUrl} placeholder="ldaps://dc01.empresa.local:636" />
+			<div class="field">
+				<label for="ca">{$t.admin.directorySync.ca}</label>
+				<input id="ca" type="file" accept=".pem,.crt,.cer" onchange={leerCa} />
+				<span class="hint">{caPem ? $t.admin.directorySync.caCargada : $t.admin.directorySync.caHint}</span>
+				{#if caPem}<Button variant="ghost" onclick={() => (caPem = '')}>{$t.admin.directorySync.caQuitar}</Button>{/if}
+			</div>
 			<TextField label={$t.admin.directorySync.bindDn} bind:value={bindDn} />
 			<TextField label={$t.admin.directorySync.bindPassword} type="password" bind:value={bindPassword} />
-			<label class="check">
-				<input type="checkbox" bind:checked={requireStarttls} /> {$t.admin.directorySync.requireStarttls}
-			</label>
 			<TextField label={$t.admin.directorySync.baseDn} bind:value={baseDn} />
-			<TextField label={$t.admin.directorySync.userFilter} bind:value={userFilter} />
-			<TextField
-				label={$t.admin.directorySync.userObjectClass}
-				bind:value={userObjectClass}
-				hint={$t.admin.directorySync.userObjectClassHint}
-			/>
 
-			<h3>{$t.admin.directorySync.mapeoTitulo}</h3>
-			<p class="hint">{$t.admin.directorySync.mapeoHint}</p>
-			<TextField label={$t.admin.directorySync.mapeoExternalId} bind:value={mapeoExternalId} placeholder="uid" />
-			<TextField label={$t.admin.directorySync.mapeoEmail} bind:value={mapeoEmail} placeholder="mail" />
-			<TextField label={$t.admin.directorySync.mapeoDisplayName} bind:value={mapeoDisplayName} placeholder="cn" />
+			<details>
+				<summary>{$t.admin.directorySync.avanzado}</summary>
+				<label class="check">
+					<input type="checkbox" bind:checked={requireStarttls} /> {$t.admin.directorySync.requireStarttls}
+				</label>
+				<TextField label={$t.admin.directorySync.userFilter} bind:value={userFilter} />
+				<TextField
+					label={$t.admin.directorySync.userObjectClass}
+					bind:value={userObjectClass}
+					hint={$t.admin.directorySync.userObjectClassHint}
+				/>
+				<h3>{$t.admin.directorySync.mapeoTitulo}</h3>
+				<p class="hint">{$t.admin.directorySync.mapeoHint}</p>
+				<TextField label={$t.admin.directorySync.mapeoExternalId} bind:value={mapeoExternalId} placeholder="uid" />
+				<TextField label={$t.admin.directorySync.mapeoEmail} bind:value={mapeoEmail} placeholder="mail" />
+				<TextField label={$t.admin.directorySync.mapeoDisplayName} bind:value={mapeoDisplayName} placeholder="cn" />
+			</details>
+
+			<div class="botones">
+				<Button variant="secondary" loading={probando} onclick={() => probar()}>{$t.admin.directorySync.probar}</Button>
+			</div>
+			<TextField label={$t.admin.directorySync.probarUsuario} bind:value={login} />
+			<div class="botones">
+				<Button variant="secondary" disabled={!login.trim()} loading={probando} onclick={() => probar(login)}
+					>{$t.admin.directorySync.buscar}</Button
+				>
+			</div>
+			<div role="status">
+				{#if errorPrueba}<p class="error">{errorPrueba}</p>{/if}
+				{#if diagnostico}
+					<ul class="pasos">
+						{#each diagnostico.steps as paso (paso.name)}
+							<li class={paso.ok ? 'ok' : 'error'}>
+								{paso.ok ? '✓' : '✗'} {$t.admin.directorySync.pasos[paso.name]}
+								{#if paso.name === 'users' && paso.ok}({diagnostico.users}){/if}
+								{#if !paso.ok}<br />{$t.admin.directorySync.ayudas[paso.name]} <small>{paso.detail}</small>{/if}
+							</li>
+						{/each}
+					</ul>
+					{#if diagnostico.user}
+						<p class="hint">
+							{diagnostico.user.display_name ?? '—'} · {diagnostico.user.email ?? '—'} · {diagnostico.user.dn}
+						</p>
+						{#if diagnostico.user.disabled}<p class="error">{$t.admin.directorySync.deshabilitado}</p>{/if}
+						{#if !diagnostico.user.email || !diagnostico.user.external_id}
+							<p class="error">{$t.admin.directorySync.sinAtributos}</p>
+						{/if}
+					{/if}
+				{/if}
+			</div>
 
 			<h3>{$t.admin.directorySync.gruposTitulo}</h3>
 			<label class="check">
@@ -350,6 +462,20 @@
 		display: flex;
 		flex-direction: column;
 		max-width: 28rem;
+	}
+	.tipo {
+		border: 0;
+		padding: 0;
+		margin: 0;
+	}
+	summary {
+		cursor: pointer;
+		margin-bottom: var(--space-4);
+	}
+	.pasos {
+		list-style: none;
+		padding: 0;
+		font-size: var(--text-sm);
 	}
 	.check {
 		display: flex;
