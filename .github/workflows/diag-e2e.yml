@@ -69,26 +69,18 @@ jobs:
           Write-Host "WebView2 $v"
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\edgedriver.zip"
           Expand-Archive "$env:RUNNER_TEMP\edgedriver.zip" "$env:RUNNER_TEMP\edgedriver" -Force
-      - name: Diagnóstico del driver
+      - name: Prueba de punta a punta (Windows)
+        if: matrix.so == 'windows'
         shell: pwsh
         run: |
           $env:APPDATA = "$env:RUNNER_TEMP\e2e-datos"
           $env:ELLKAN_CONFIG_DIR = "$env:RUNNER_TEMP\e2e-config"
+          $env:ELLKAN_E2E = '1'
           New-Item -ItemType Directory -Force $env:APPDATA, $env:ELLKAN_CONFIG_DIR | Out-Null
-          $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator')
-          Write-Host "== admin: $admin"
-          $app = "$PWD\target\debug\ellkan-desktop.exe"
-          $d = Start-Process "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" -ArgumentList '--port=9515', '--verbose', "--log-path=$env:RUNNER_TEMP\driver.log" -PassThru -NoNewWindow
+          $driver = Start-Process tauri-driver -ArgumentList '--native-driver', "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" -PassThru -NoNewWindow
           Start-Sleep 3
-          $cuerpo = @{ capabilities = @{ alwaysMatch = @{ browserName = 'webview2'; 'ms:edgeOptions' = @{ binary = $app; args = @(); webviewOptions = @{} } } } } | ConvertTo-Json -Depth 8
-          $j = Start-Job { param($c) try { (Invoke-WebRequest http://127.0.0.1:9515/session -Method Post -Body $c -ContentType 'application/json' -TimeoutSec 90).Content } catch { "$($_.ErrorDetails.Message)" } } -ArgumentList $cuerpo
-          Start-Sleep 20
-          Write-Host '== procesos'
-          Get-CimInstance Win32_Process -Filter "Name='ellkan-desktop.exe' or Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.CommandLine }
-          Write-Host '== DevToolsActivePort'
-          Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:RUNNER_TEMP -Recurse -Force -Filter DevToolsActivePort -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) -> $((Get-Content $_) -join ' ')" }
-          Write-Host '== respuesta'
-          $r = "$($j | Wait-Job | Receive-Job)"; Write-Host $r.Substring(0, [Math]::Min(300, $r.Length))
-          Write-Host '== log del driver'
-          Get-Content "$env:RUNNER_TEMP\driver.log" | Select-Object -First 80
-          Stop-Process $d -Force -ErrorAction SilentlyContinue
+          $env:ELLKAN_E2E_APP = "$PWD\target\debug\ellkan-desktop.exe"
+          node app-escritorio/e2e/escritorio.e2e.mjs
+          $codigo = $LASTEXITCODE
+          Stop-Process $driver -Force -ErrorAction SilentlyContinue
+          exit $codigo
