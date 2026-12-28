@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 mod actualizador;
 #[cfg(windows)]
 mod canal_extension;
+mod hello;
 #[cfg(target_os = "linux")]
 mod linux;
 mod llavero;
@@ -1241,15 +1242,16 @@ fn simular_bloqueo_de_pantalla() {}
 /// frontend usa el portapapeles del webview.
 #[cfg(windows)]
 #[tauri::command]
-fn copiar_secreto(ventana: tauri::WebviewWindow, texto: String) -> Result<(), String> {
+fn copiar_secreto(ventana: tauri::WebviewWindow, texto: String) -> Result<u32, String> {
   let texto = Zeroizing::new(texto);
   let hwnd = ventana.hwnd().map_err(|e| e.to_string())?;
-  sistema::copiar_sin_historial(hwnd, &texto)
+  sistema::copiar_sin_historial(hwnd, &texto)?;
+  Ok(sistema::secuencia_portapapeles())
 }
 
 #[cfg(not(windows))]
 #[tauri::command]
-fn copiar_secreto(texto: String) -> Result<(), String> {
+fn copiar_secreto(texto: String) -> Result<u32, String> {
   drop(Zeroizing::new(texto));
   Err("no soportado en esta plataforma".to_string())
 }
@@ -1257,7 +1259,11 @@ fn copiar_secreto(texto: String) -> Result<(), String> {
 /// Vacía el portapapeles: la auto-limpieza de lo que dejó `copiar_secreto`.
 #[cfg(windows)]
 #[tauri::command]
-fn vaciar_portapapeles(ventana: tauri::WebviewWindow) -> Result<(), String> {
+fn vaciar_portapapeles(ventana: tauri::WebviewWindow, secuencia: u32) -> Result<(), String> {
+  // Si algo se copió después, ya no es el secreto: no se pisa.
+  if sistema::secuencia_portapapeles() != secuencia {
+    return Ok(());
+  }
   let hwnd = ventana.hwnd().map_err(|e| e.to_string())?;
   sistema::vaciar_portapapeles(hwnd)
 }
@@ -1373,6 +1379,9 @@ pub fn run() {
       guardar_envoltura_llavero,
       recuperar_envoltura_llavero,
       eliminar_envoltura_llavero,
+      hello::hello_disponible,
+      hello::hello_firmar,
+      hello::hello_borrar,
       extension_estado,
       extension_instalar,
       extension_abrir_navegador,

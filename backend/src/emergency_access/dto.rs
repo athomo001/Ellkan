@@ -41,6 +41,8 @@ pub struct EmergencyAccessResponse {
     pub status: String,
     pub request_status: Option<String>,
     pub sealed_material_b64: Option<String>,
+    /// Designación `view` antigua: hay que revocarla y designar de nuevo.
+    pub requiere_redesignar: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }

@@ -30,5 +30,6 @@ export const ssoApi = {
 	/** `search` es el `?code=…&state=…` con que volvió el IdP. */
 	callback: (search: string) => api.get<ResultadoCallbackSso>(`/auth/sso/oidc/callback${search}`),
 	/** Vincular la cuenta ya abierta (QA-31): URL del IdP a la que ir. */
-	vincular: () => api.post<{ authorization_url: string }>('/me/sso/link')
+	vincular: (authKeyB64: string) => api.post<{ authorization_url: string }>('/me/sso/link', { auth_key_b64: authKeyB64 }),
+	desvincular: (authKeyB64: string) => api.post<void>('/me/sso/unlink', { auth_key_b64: authKeyB64 })
 };

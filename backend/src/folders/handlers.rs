@@ -29,6 +29,7 @@ fn servicio(state: &AppState) -> Servicio<'_> {
         permisos: &state.permisos,
         grupos: &state.miembros_de_grupo,
         roles: &state.roles,
+        eventos: state.eventos.clone(),
     }
 }
 
@@ -128,6 +129,16 @@ pub async fn compartir(
         }
         _ => return Err(DomainError::ValidacionInvalida("grantee_type debe ser 'user' o 'group'".into()).into()),
     }
+    Ok(())
+}
+
+/// `DELETE /folders/{id}/share/{grantee_type}/{grantee_id}`.
+pub async fn descompartir(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path((folder_id, grantee_type, grantee_id)): Path<(Uuid, String, Uuid)>,
+) -> Result<(), ApiError> {
+    servicio(&state).descompartir(auth.user_id, folder_id, &grantee_type, grantee_id).await?;
     Ok(())
 }
 

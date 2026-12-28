@@ -37,10 +37,9 @@ pub trait GroupRepository {
 
     /// F-19: find-or-create por nombre a nivel raíz, usado por Directory
     /// Sync para auto-crear grupos que vienen del directorio (`memberOf`).
-    /// Si ya existe un grupo raíz con ese nombre (armado a mano o por una
-    /// corrida anterior), reusa su `id` sin tocar `managed_by_directory_sync`
-    /// — sólo se marca `true` en la creación real, nunca se le pisa el flag
-    /// a un grupo que ya existía por otra vía.
+    /// Sólo reusa grupos gestionados (`managed_by_directory_sync`). Un grupo
+    /// armado a mano con el mismo nombre nunca se adopta (sus miembros reciben
+    /// secretos): se crea otro con el sufijo «(directorio)».
     async fn buscar_o_crear_raiz_gestionado(&self, name: &str) -> Result<Uuid, RepoError>;
 
     /// spec/15 §6 (#54): el grupo vinculado a `(fuente, external_id)`; si no
@@ -283,6 +282,10 @@ impl GroupRepository for PgGroupRepository {
         sqlx::query!(r#"update groups set deleted_at = now() where id = $1"#, group_id)
             .execute(&self.pool)
             .await?;
+        // Un grupo borrado no deja a nadie como manager.
+        sqlx::query!(r#"update group_members set is_admin = false where group_id = $1"#, group_id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -422,19 +425,29 @@ impl GroupRepository for PgGroupRepository {
     }
 
     async fn buscar_o_crear_raiz_gestionado(&self, name: &str) -> Result<Uuid, RepoError> {
-        let fila = sqlx::query!(
-            r#"
-            insert into groups (name, managed_by_directory_sync)
-            values ($1, true)
-            on conflict (name) where parent_group_id is null and deleted_at is null
-                do update set name = excluded.name
-            returning id
-            "#,
-            name,
-        )
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(fila.id)
+        for intento in 0..10 {
+            let candidato = match intento {
+                0 => name.to_string(),
+                1 => format!("{name} (directorio)"),
+                n => format!("{name} (directorio {n})"),
+            };
+            let fila = sqlx::query!(
+                r#"
+                insert into groups (name, managed_by_directory_sync)
+                values ($1, true)
+                on conflict (name) where parent_group_id is null and deleted_at is null
+                    do update set name = excluded.name where groups.managed_by_directory_sync
+                returning id
+                "#,
+                candidato,
+            )
+            .fetch_optional(&self.pool)
+            .await?;
+            if let Some(f) = fila {
+                return Ok(f.id);
+            }
+        }
+        Err(RepoError::Conflict)
     }
 }
 

@@ -32,7 +32,7 @@ use ellkan_crypto::secretos::ClaveSecreta32;
 
 use super::models::DirectorySyncConfig;
 use super::repository::{DirectorySyncConfigRepository, PgDirectorySyncConfigRepository};
-use super::service::{condicion_id, conectar_ldap, filtro_de_usuarios};
+use super::service::{PLAZO_LDAP, condicion_id, conectar_ldap, filtro_de_usuarios};
 
 /// Resultado de mirar una cuenta en el directorio.
 #[derive(Debug, PartialEq, Eq)]
@@ -205,6 +205,7 @@ impl VerificadorDirectorio {
         let condicion = condicion_id(&campo, external_id).ok_or("el identificador guardado no corresponde al atributo mapeado")?;
         let filtro = format!("(&{}{condicion})", filtro_de_usuarios(cfg));
         let resultado = ldap
+            .with_timeout(PLAZO_LDAP)
             .search(
                 base_dn,
                 Scope::Subtree,

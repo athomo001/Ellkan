@@ -379,6 +379,11 @@
 	// ningún contexto, que un usuario real interpretó como "se cerró mi
 	// sesión" cuando en realidad seguía viva, sólo faltaba desenvolver la
 	// clave — mismo bug de claridad, no de lógica.
+	// Al bloquear no queda en memoria el secreto que estaba abierto.
+	$effect(() => {
+		if (!$clavesDesbloqueadas) secretoAbierto = undefined;
+	});
+
 	async function alDesbloquearVault() {
 		await cargar();
 		await cargarOrganizacion();
@@ -550,7 +555,7 @@
 	}
 
 	async function copiarPasswordDelSeleccionado() {
-		if (!seleccionado || !$clavesDesbloqueadas) return;
+		if (!seleccionado || !$clavesDesbloqueadas || !tienePermiso($permisos, 'password.copy')) return;
 		try {
 			let pwd = secretoAbierto?.password;
 			if (!pwd) {
@@ -622,7 +627,8 @@
 					return;
 				}
 				// Atajos de copiado rápido si no está en un campo de texto
-				if (!enInput) {
+				// Con texto seleccionado, Ctrl+C copia esa selección, no el secreto.
+				if (!enInput && !window.getSelection()?.toString()) {
 					if (e.shiftKey && k === 'c') {
 						e.preventDefault();
 						copiarUsuarioDelSeleccionado();

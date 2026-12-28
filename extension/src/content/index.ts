@@ -36,7 +36,7 @@
 
 import { PortClient } from '../shared/port-client';
 import type { CoincidenciaAutofill } from '../background/services/autofill-service';
-import { mismoOrigenParaFill } from './origin-guard';
+import { esClaramenteVisible, mismoOrigenParaFill } from './origin-guard';
 import { type CampoDetectado, type ParLogin, emparejarLogins, esCampoVisible } from './field-detection';
 import { type ElementoObjetivo, ejecutarScript, scriptParaLogin } from './autofill-script';
 import { decidirGuardado, type CredencialCapturada } from './save-prompt';
@@ -199,7 +199,7 @@ async function rellenar(coincidencia: CoincidenciaAutofill, par: ParLogin, orige
 	}
 
 	try {
-		const secreto = await cliente.request<{ password: string; totpSecret?: string }>('VAULT_REVELAR_SECRETO', {
+		const secreto = await cliente.request<{ password: string; totp?: string }>('VAULT_REVELAR_SECRETO', {
 			resourceId: coincidencia.id,
 			// QA-32: el background sólo entrega el secreto si el recurso coincide
 			// con esta página (mismo origen que el frame, verificado allá).
@@ -209,7 +209,7 @@ async function rellenar(coincidencia: CoincidenciaAutofill, par: ParLogin, orige
 			usuario: par.usuario,
 			password: par.password,
 			totp: par.totp,
-			valores: { usuario: coincidencia.usuario, password: secreto.password, totp: secreto.totpSecret }
+			valores: { usuario: coincidencia.usuario, password: secreto.password, totp: secreto.totp }
 		});
 		ejecutarScript(script, objetivoDeOpid);
 	} catch {
@@ -238,12 +238,25 @@ function crearMenu(
 
 	const host = document.createElement('div');
 	const rect = passwordField.getBoundingClientRect();
-	host.style.position = 'absolute';
-	host.style.left = `${rect.left + window.scrollX}px`;
-	host.style.top = `${rect.bottom + window.scrollY + 4}px`;
-	host.style.width = `${Math.max(rect.width, 220)}px`;
-	host.style.zIndex = '2147483647';
+	// Estilos en línea con `!important`: la hoja de la página no los pisa.
+	host.style.cssText = [
+		'all:initial',
+		'display:block',
+		'position:absolute',
+		`left:${rect.left + window.scrollX}px`,
+		`top:${rect.bottom + window.scrollY + 4}px`,
+		`width:${Math.max(rect.width, 220)}px`,
+		'z-index:2147483647',
+		'opacity:1'
+	]
+		.map((regla) => `${regla} !important;`)
+		.join('');
 	document.documentElement.appendChild(host);
+	// Capa superior del navegador: ningún elemento normal de la página queda encima.
+	if (typeof host.showPopover === 'function') {
+		host.popover = 'manual';
+		host.showPopover();
+	}
 
 	// Shadow root cerrado: ni el JS de la página con acceso a `host` puede
 	// leer `host.shadowRoot` (`null` en modo closed) — aísla la UI y las
@@ -286,7 +299,12 @@ function crearMenu(
 		item.addEventListener('mousedown', (evento) => evento.preventDefault());
 		// Sólo un gesto real del usuario (un evento sintético de la página no rellena).
 		item.addEventListener('click', (evento) => {
-			if (evento.isTrusted) void rellenar(c, par, origenEnQuePidio);
+			// Anti-clickjacking: no se rellena si la página ocultó el menú o puso
+			// algo encima. Con teclado (`detail` 0) no hay punto que comprobar.
+			const enElPunto = evento.detail === 0 || document.elementFromPoint(evento.clientX, evento.clientY) === host;
+			if (evento.isTrusted && enElPunto && esClaramenteVisible([host, document.documentElement].map((el) => getComputedStyle(el)))) {
+				void rellenar(c, par, origenEnQuePidio);
+			}
 		});
 		items.push(item);
 		menu.appendChild(item);
@@ -357,8 +375,10 @@ function crearBarraGuardado(cap: CredencialCapturada): void {
 	descartar.type = 'button';
 	descartar.textContent = 'Ahora no';
 
-	guardar.addEventListener('click', () => {
-		void cliente
+	guardar.addEventListener('click', (evento) => {
+		if (!evento.isTrusted) return;
+		guardar.disabled = true;
+		cliente
 			.request('VAULT_CREAR', {
 				datos: {
 					tipo: 'login-password',
@@ -369,11 +389,14 @@ function crearBarraGuardado(cap: CredencialCapturada): void {
 					notas: ''
 				}
 			})
-			.catch(() => {
-				// Sin sesión activa u otro error — no hay UI de error acá, se
-				// cierra igual (el usuario puede guardarla desde el popup).
+			.then(cerrarBarraGuardado)
+			.catch((error: unknown) => {
+				// La barra queda abierta con el motivo: nada se descarta en silencio.
+				texto.setAttribute('role', 'alert');
+				texto.textContent = `No se guardó la contraseña: ${error instanceof Error ? error.message : 'error desconocido'}`;
+				guardar.remove();
+				descartar.textContent = 'Cerrar';
 			});
-		cerrarBarraGuardado();
 	});
 	descartar.addEventListener('click', cerrarBarraGuardado);
 
@@ -385,6 +408,7 @@ function crearBarraGuardado(cap: CredencialCapturada): void {
 async function ofrecerGuardado(cap: CredencialCapturada): Promise<void> {
 	if (!cap.password) return;
 	try {
+		if (!(await cliente.request<boolean>('VAULT_PUEDE_CREAR'))) return;
 		const coincidencias = await cliente.request<CoincidenciaAutofill[]>('AUTOFILL_BUSCAR', {
 			href: window.location.href
 		});

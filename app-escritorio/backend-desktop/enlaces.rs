@@ -18,7 +18,10 @@ pub const ESQUEMA: &str = "ellkan";
 
 /// ¿`argumento` de la línea de comandos es un enlace `ellkan://…`?
 pub fn parece_enlace(argumento: &str) -> bool {
-    argumento.len() > ESQUEMA.len() + 3 && argumento[..ESQUEMA.len() + 3].eq_ignore_ascii_case(&format!("{ESQUEMA}://"))
+    // `get` y no un corte directo: un argumento con una letra acentuada a la
+    // altura del corte (una ruta) hacía que la app no abriera.
+    let prefijo = ESQUEMA.len() + 3;
+    argumento.len() > prefijo && argumento.get(..prefijo).is_some_and(|p| p.eq_ignore_ascii_case(&format!("{ESQUEMA}://")))
 }
 
 fn es_uuid(texto: &str) -> bool {
@@ -42,5 +45,17 @@ pub fn interpretar(url: &str) -> Option<String> {
         ("abrir" | "boveda" | "vault", None, None) => Some("/vault".to_string()),
         ("item" | "recurso", Some(id), None) if es_uuid(id) => Some(format!("/vault?abrir={}", id.to_ascii_lowercase())),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn una_ruta_con_tilde_en_el_corte_no_rompe_nada() {
+        assert!(!parece_enlace("C:\\Usuñrios\\ellkan.exe"));
+        assert!(!parece_enlace("abcdefghñijk")); // la «ñ» cae justo en el corte
+        assert_eq!(interpretar("ELLKAN://vault").as_deref(), Some("/vault"));
     }
 }

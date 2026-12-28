@@ -13,6 +13,7 @@ use super::dto::{
     ActualizarExternalSharePolicyRequest, CrearExternalShareRequest, ExternalShareContenidoResponse, ExternalShareCreadoResponse,
     ExternalSharePolicyResponse, ExternalShareResumenResponse,
 };
+use super::models::FilaExternalShareResumen;
 use super::repository::{PgExternalSharePolicyRepository, PgExternalShareRepository};
 use super::service::ExternalShareService;
 
@@ -62,26 +63,39 @@ pub async fn listar(
     usuario: AuthenticatedUser,
 ) -> Result<Json<Vec<ExternalShareResumenResponse>>, ApiError> {
     let filas = servicio(&state).listar(usuario.user_id).await?;
-    Ok(Json(
-        filas
-            .into_iter()
-            .map(|f| ExternalShareResumenResponse {
-                id: f.id,
-                password_protected: f.password_protected,
-                max_views: f.max_views,
-                view_count: f.view_count,
-                expires_at: f.expires_at,
-                revoked_at: f.revoked_at,
-                burned_at: f.burned_at,
-                created_at: f.created_at,
-            })
-            .collect(),
-    ))
+    Ok(Json(filas.into_iter().map(a_resumen).collect()))
 }
 
 pub async fn revocar(State(state): State<AppState>, usuario: AuthenticatedUser, Path(id): Path<Uuid>) -> Result<(), ApiError> {
-    servicio(&state).revocar(usuario.user_id, id).await?;
+    servicio(&state).revocar(usuario.user_id, id, false).await?;
     Ok(())
+}
+
+/// `GET /admin/external-shares` — los enlaces de todos.
+pub async fn listar_admin(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<Vec<ExternalShareResumenResponse>>, ApiError> {
+    let filas = servicio(&state).listar_todos().await?;
+    Ok(Json(filas.into_iter().map(a_resumen).collect()))
+}
+
+/// `DELETE /admin/external-shares/{id}`.
+pub async fn revocar_admin(State(state): State<AppState>, admin: AdminUser, Path(id): Path<Uuid>) -> Result<(), ApiError> {
+    servicio(&state).revocar(admin.user_id, id, true).await?;
+    Ok(())
+}
+
+fn a_resumen(f: FilaExternalShareResumen) -> ExternalShareResumenResponse {
+    ExternalShareResumenResponse {
+        id: f.id,
+        created_by: f.created_by,
+        created_by_email: f.created_by_email,
+        password_protected: f.password_protected,
+        max_views: f.max_views,
+        view_count: f.view_count,
+        expires_at: f.expires_at,
+        revoked_at: f.revoked_at,
+        burned_at: f.burned_at,
+        created_at: f.created_at,
+    }
 }
 
 /// **Sin extractor de sesión, a propósito** — el único endpoint de toda la

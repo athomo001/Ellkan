@@ -19,6 +19,9 @@ pub trait SsoIdentityRepository {
 
     async fn vincular(&self, user_id: Uuid, provider: &str, provider_user_id: &str, metadata: serde_json::Value) -> Result<(), RepoError>;
 
+    /// `false` si la cuenta no tenía identidad de ese proveedor.
+    async fn desvincular(&self, user_id: Uuid, provider: &str) -> Result<bool, RepoError>;
+
     /// #56: si la cuenta tiene una identidad de ese proveedor.
     async fn tiene_identidad(&self, user_id: Uuid, provider: &str) -> Result<bool, RepoError>;
 }
@@ -82,6 +85,13 @@ pub struct PgSsoIdentityRepository {
 }
 
 impl SsoIdentityRepository for PgSsoIdentityRepository {
+    async fn desvincular(&self, user_id: Uuid, provider: &str) -> Result<bool, RepoError> {
+        let resultado = sqlx::query!(r#"delete from sso_identities where user_id = $1 and provider = $2"#, user_id, provider)
+            .execute(&self.pool)
+            .await?;
+        Ok(resultado.rows_affected() > 0)
+    }
+
     async fn tiene_identidad(&self, user_id: Uuid, provider: &str) -> Result<bool, RepoError> {
         let existe = sqlx::query_scalar!(
             r#"select exists(select 1 from sso_identities where user_id = $1 and provider = $2) as "existe!""#,

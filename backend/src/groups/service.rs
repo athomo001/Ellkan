@@ -239,6 +239,11 @@ where
         }
 
         self.grupos.mover(group_id, new_parent_group_id).await?;
+        let _ = self.eventos.send(DomainEvent::Auditoria(
+            EventoAuditoria::nuevo(AuditEventType::GroupMoved, Some(actor_id))
+                .con_sujeto("group", group_id)
+                .con_metadata(serde_json::json!({ "de": grupo.parent_group_id, "a": new_parent_group_id })),
+        ));
         Ok(())
     }
 

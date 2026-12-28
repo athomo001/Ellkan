@@ -52,6 +52,31 @@ async fn crear_y_leer_un_share_sin_sesion_funciona() {
 }
 
 #[tokio::test]
+async fn bloquear_al_creador_corta_el_enlace() {
+    let entorno = common::levantar().await;
+    let user = common::registrar(&entorno, "bloqueado@test.ellkan").await;
+    let sesion = common::login(&entorno, &user).await;
+
+    let resp = entorno
+        .cliente
+        .post(format!("{}/external-shares", entorno.base))
+        .bearer_auth(sesion)
+        .json(&json!({ "ciphertext_b64": ciphertext_de_prueba(), "max_views": 5, "expires_in_hours": 72 }))
+        .send()
+        .await
+        .unwrap();
+    let cuerpo: serde_json::Value = resp.json().await.unwrap();
+    let url = format!("{}/external-shares/{}", entorno.base, cuerpo["id"].as_str().unwrap());
+
+    sqlx::query("update users set active = false where id = $1")
+        .bind(user.user_id)
+        .execute(&entorno.pool)
+        .await
+        .unwrap();
+    assert_eq!(entorno.cliente.get(url).send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
 async fn max_views_uno_hace_inaccesible_el_segundo_intento() {
     let entorno = common::levantar().await;
     let user = common::registrar(&entorno, "quemar@test.ellkan").await;

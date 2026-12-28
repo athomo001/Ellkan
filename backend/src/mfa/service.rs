@@ -183,8 +183,12 @@ where
         &self,
         user_id: Uuid,
         proposito: PropositoSesion,
+        codigo_actual: Option<u32>,
     ) -> Result<[u8; ellkan_crypto::totp::SECRETO_LEN], DomainError> {
         self.exigir_sin_mfa_previo_si_parcial(user_id, proposito).await?;
+        if let Some(actual) = self.totp.buscar_confirmado(user_id).await? {
+            self.exigir_codigo_vigente(&actual, codigo_actual).await?;
+        }
         self.totp.limpiar_pendientes(user_id).await?;
 
         let secreto = totp::generar_secreto_totp();
@@ -196,6 +200,48 @@ where
         self.totp.crear_pendiente(user_id, &envoltura.ciphertext, &envoltura.nonce).await?;
 
         Ok(secreto)
+    }
+
+    /// Reemplazar un TOTP confirmado exige el código del actual, con el mismo
+    /// bloqueo por fallos y anti-replay que el login. 403 (no 401) para no
+    /// cerrar la sesión del cliente.
+    async fn exigir_codigo_vigente(&self, actual: &TotpCredential, codigo: Option<u32>) -> Result<(), DomainError> {
+        let codigo = codigo.ok_or_else(|| DomainError::ValidacionInvalida("falta el código del autenticador actual".into()))?;
+        if self.challenges.bloqueado_hasta(actual.user_id).await?.is_some() {
+            return Err(DomainError::RateLimited);
+        }
+        let mut secreto = descifrar_secreto(self.secrets_key, actual)?;
+        let ahora = OffsetDateTime::now_utc().unix_timestamp() as u64;
+        let paso = totp::verificar_totp_paso(&secreto, codigo, ahora);
+        secreto.zeroize();
+        let aceptado = match paso {
+            Some(paso) => self.totp.marcar_paso_aceptado(actual.id, paso as i64).await?,
+            None => false,
+        };
+        if !aceptado {
+            self.anotar_fallo(actual.user_id).await?;
+            return Err(DomainError::PermissionDenied);
+        }
+        Ok(())
+    }
+
+    /// ELK-03 (#149): audita el fallo y bloquea la cuenta si corresponde.
+    async fn anotar_fallo(&self, user_id: Uuid) -> Result<(), DomainError> {
+        let _ = self
+            .eventos
+            .send(DomainEvent::Auditoria(EventoAuditoria::nuevo(AuditEventType::AuthMfaFailed, Some(user_id))));
+        let fallos = self.challenges.registrar_fallo(user_id).await?;
+        if let Some(duracion) = bloqueo_tras_fallos(fallos) {
+            let hasta = OffsetDateTime::now_utc() + duracion;
+            self.challenges.fijar_bloqueo(user_id, hasta).await?;
+            tracing::warn!(%user_id, fallos, bloqueo_segundos = duracion.whole_seconds(), "cuenta bloqueada por fallos de MFA");
+            let _ = self.eventos.send(DomainEvent::Auditoria(
+                EventoAuditoria::nuevo(AuditEventType::AuthMfaLocked, Some(user_id))
+                    .con_sujeto("user", user_id)
+                    .con_metadata(serde_json::json!({ "fallos_consecutivos": fallos, "bloqueo_segundos": duracion.whole_seconds() })),
+            ));
+        }
+        Ok(())
     }
 
     /// `POST /me/mfa/totp/confirm` — cierra el setup con el primer código
@@ -278,24 +324,7 @@ where
             Ok(()) => self.challenges.reiniciar_fallos(user_id).await?,
             // Sólo cuenta un código rechazado (o una sesión sin desafío), no un
             // error de la base.
-            Err(DomainError::InvalidCredentials) => {
-                let _ = self
-                    .eventos
-                    .send(DomainEvent::Auditoria(EventoAuditoria::nuevo(AuditEventType::AuthMfaFailed, Some(user_id))));
-                let fallos = self.challenges.registrar_fallo(user_id).await?;
-                if let Some(duracion) = bloqueo_tras_fallos(fallos) {
-                    let hasta = OffsetDateTime::now_utc() + duracion;
-                    self.challenges.fijar_bloqueo(user_id, hasta).await?;
-                    tracing::warn!(%user_id, fallos, bloqueo_segundos = duracion.whole_seconds(), "cuenta bloqueada por fallos de MFA");
-                    let _ = self.eventos.send(DomainEvent::Auditoria(
-                        EventoAuditoria::nuevo(AuditEventType::AuthMfaLocked, Some(user_id))
-                            .con_sujeto("user", user_id)
-                            .con_metadata(
-                                serde_json::json!({ "fallos_consecutivos": fallos, "bloqueo_segundos": duracion.whole_seconds() }),
-                            ),
-                    ));
-                }
-            }
+            Err(DomainError::InvalidCredentials) => self.anotar_fallo(user_id).await?,
             Err(_) => {}
         }
 

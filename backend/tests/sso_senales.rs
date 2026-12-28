@@ -213,4 +213,18 @@ async fn ssf_session_revoked_cierra_y_account_disabled_desactiva() {
         .await
         .unwrap();
     assert!(!activa);
+
+    // Se anuncia como baja (es lo que escucha la revocación remota).
+    let mut bajas = 0i64;
+    for _ in 0..50 {
+        bajas = sqlx::query_scalar("select count(*) from audit_log_entries where event_type = 'user.deactivated'")
+            .fetch_one(&entorno.pool)
+            .await
+            .unwrap();
+        if bajas > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(bajas, 1);
 }

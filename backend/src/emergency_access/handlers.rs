@@ -31,7 +31,9 @@ fn servicio(state: &AppState) -> Servicio<'_> {
 }
 
 fn a_response(acceso: EmergencyAccess, request_status: Option<String>, material_b64: Option<String>) -> EmergencyAccessResponse {
+    let requiere_redesignar = !acceso.material_entregable();
     EmergencyAccessResponse {
+        requiere_redesignar,
         id: acceso.id,
         granter_id: acceso.granter_id,
         grantee_id: acceso.grantee_id,

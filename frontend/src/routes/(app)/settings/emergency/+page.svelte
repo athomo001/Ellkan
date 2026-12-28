@@ -120,7 +120,7 @@
 			await emergenciaApi.designar({
 				grantee_id: contacto.user_id,
 				access_level: nivel,
-				sealed_material_b64: await sellarMaterialParaContacto(contacto, claves),
+				sealed_material_b64: await sellarMaterialParaContacto(contacto, claves, nivel),
 				wait_time_days: plazo
 			});
 			email = '';
@@ -161,6 +161,9 @@
 						<span class="secundario">
 							{textoNivel(a.access_level)} · {$t.settingsEmergency.plazo.replace('{dias}', String(a.wait_time_days))} · {textoEstado(a)}
 						</span>
+						{#if a.requiere_redesignar}
+							<span class="error" role="alert">{$t.settingsEmergency.requiereRedesignar}</span>
+						{/if}
 					</div>
 					<div class="acciones">
 						{#if a.request_status === 'pending'}
@@ -233,6 +236,9 @@
 						{#if a.sealed_material_b64}
 							<span class="secundario">{$t.settingsEmergency.concedidoNota}</span>
 						{/if}
+						{#if a.requiere_redesignar}
+							<span class="error">{$t.settingsEmergency.requiereRedesignarContacto}</span>
+						{/if}
 					</div>
 					<div class="acciones">
 						{#if a.status === 'invited'}
@@ -243,7 +249,7 @@
 							<Button variant="primary" onclick={() => goto(`/settings/emergency/${a.id}`)}>
 								{$t.settingsEmergency.verBoveda}
 							</Button>
-						{:else if a.request_status !== 'pending' && !a.sealed_material_b64}
+						{:else if a.request_status !== 'pending' && !a.requiere_redesignar}
 							<Button variant="secondary" onclick={() => accion(a.id, emergenciaApi.solicitar)} loading={ocupadoId === a.id}>
 								{$t.settingsEmergency.solicitar}
 							</Button>

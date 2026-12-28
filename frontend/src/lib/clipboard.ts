@@ -11,29 +11,37 @@
 
 const enEscritorio = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-async function comandoNativo(nombre: string, args?: Record<string, unknown>): Promise<boolean> {
-	if (!enEscritorio()) return false;
+async function comandoNativo<T>(nombre: string, args?: Record<string, unknown>): Promise<{ valor: T } | null> {
+	if (!enEscritorio()) return null;
 	try {
 		const { invoke } = await import('@tauri-apps/api/core');
-		await invoke(nombre, args);
-		return true;
+		return { valor: await invoke<T>(nombre, args) };
 	} catch {
-		return false;
+		return null;
 	}
 }
 
 export async function copiarConLimpieza(texto: string, minutos: number): Promise<void> {
-	if (!(await comandoNativo('copiar_secreto', { texto }))) await navigator.clipboard.writeText(texto);
+	const nativo = await comandoNativo<number>('copiar_secreto', { texto });
+	if (!nativo) await navigator.clipboard.writeText(texto);
 	if (minutos <= 0) return;
 
-	setTimeout(async () => {
-		try {
-			const actual = await navigator.clipboard.readText();
-			if (actual === texto && !(await comandoNativo('vaciar_portapapeles'))) await navigator.clipboard.writeText('');
-		} catch {
-			// Permiso de portapapeles denegado, o la pestaña perdió el foco
-			// (algunos navegadores exigen foco para `readText`) — no hay nada
-			// seguro que hacer acá, no vale la pena romper el flujo por esto.
+	const limpiar = async () => {
+		// En el escritorio decide el proceso nativo (número de secuencia del
+		// portapapeles): leerlo desde la ventana exige que tenga el foco.
+		if (nativo) {
+			await comandoNativo('vaciar_portapapeles', { secuencia: nativo.valor });
+			return;
 		}
-	}, minutos * 60_000);
+		try {
+			if ((await navigator.clipboard.readText()) === texto) await navigator.clipboard.writeText('');
+		} catch {
+			// El navegador exige foco para leer: se reintenta al recuperarlo.
+			// Con el permiso denegado no hay nada seguro que hacer.
+			if (typeof document !== 'undefined' && !document.hasFocus()) {
+				window.addEventListener('focus', () => void limpiar(), { once: true });
+			}
+		}
+	};
+	setTimeout(() => void limpiar(), minutos * 60_000);
 }

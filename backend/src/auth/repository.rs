@@ -167,6 +167,12 @@ pub trait KnownDeviceRepository {
 }
 
 pub trait DeviceChallengeRepository {
+    /// Códigos incorrectos de `user_id` sumados entre todos sus desafíos de
+    /// las últimas 24 h. 0 por defecto (el escritorio no manda códigos).
+    async fn fallidos_ultimas_24h(&self, _user_id: Uuid) -> Result<i64, RepoError> {
+        Ok(0)
+    }
+
     async fn crear(&self, user_id: Uuid, device_token_hash: &[u8], code_hash: &[u8], expires_at: OffsetDateTime)
     -> Result<Uuid, RepoError>;
 
@@ -811,6 +817,17 @@ pub struct PgDeviceChallengeRepository {
 }
 
 impl DeviceChallengeRepository for PgDeviceChallengeRepository {
+    async fn fallidos_ultimas_24h(&self, user_id: Uuid) -> Result<i64, RepoError> {
+        let fallidos = sqlx::query_scalar!(
+            r#"select coalesce(sum(failed_attempts), 0)::bigint as "n!" from device_challenges
+               where user_id = $1 and created_at > now() - interval '24 hours'"#,
+            user_id,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(fallidos)
+    }
+
     async fn crear(
         &self,
         user_id: Uuid,

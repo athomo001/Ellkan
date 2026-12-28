@@ -302,14 +302,12 @@ fn cliente_desde(cli: &Cli) -> anyhow::Result<Cliente> {
 
     // F-35: mTLS es todo o nada — nunca cert sin key ni al revés.
     let mtls = match (cert, clave) {
-        (Some(client_cert_path), Some(client_key_path)) => {
-            Some(api::OpcionesMtls { client_cert_path, client_key_path, ca_bundle_path: ca })
-        }
+        (Some(client_cert_path), Some(client_key_path)) => Some(api::OpcionesMtls { client_cert_path, client_key_path }),
         (None, None) => None,
         _ => anyhow::bail!("mTLS requiere --client-cert y --client-key juntos (F-35) — falta uno de los dos"),
     };
 
-    Cliente::nuevo(url, mtls)
+    Cliente::nuevo(url, mtls, ca)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -578,8 +576,7 @@ fn crear(cliente: &Cliente, name: &str, username: &str, uri: &str, password: &st
     Ok(())
 }
 
-/// Reconstruye la DEK en claro del recurso para el usuario autenticado —
-/// helper compartido por `share`/`read`/`exec`.
+/// Reconstruye la DEK en claro del recurso para el usuario autenticado.
 fn abrir_dek_del_recurso(
     cliente: &Cliente,
     perfil: &config::Perfil,
@@ -593,6 +590,59 @@ fn abrir_dek_del_recurso(
     let sealed_dek = B64.decode(&secreto.sealed_dek_b64)?;
     let dek = crypto_local::abrir_dek(&clave.x25519, &sealed_dek)?;
     Ok((dek, secreto))
+}
+
+type ClavesEquipo = std::collections::HashMap<Uuid, ellkan_crypto::secretos::ClaveSecreta32>;
+
+/// Claves de equipo que este usuario puede abrir. La que no abre deja sin
+/// descifrar sólo a sus recursos.
+fn claves_de_equipo(cliente: &Cliente, sesion: &config::Sesion, x25519: &x25519_dalek::StaticSecret) -> anyhow::Result<ClavesEquipo> {
+    let mut claves = ClavesEquipo::new();
+    for clave in cliente.listar_claves_equipo(sesion.session_id)? {
+        let Some(sellada) = clave.own_sealed_private_key_b64 else {
+            continue;
+        };
+        if let Ok(abierta) = crypto_local::abrir_dek(x25519, &B64.decode(&sellada)?) {
+            claves.insert(clave.id, abierta);
+        }
+    }
+    Ok(claves)
+}
+
+/// Fallback cuando el creador fue purgado: sin él no se puede armar el AAD.
+fn aad_del_recurso(recurso: &api::RecursoResponse) -> anyhow::Result<Vec<u8>> {
+    let creador = recurso
+        .created_by
+        .ok_or_else(|| anyhow::anyhow!("el recurso no tiene creador, no se puede descifrar"))?;
+    Ok(crypto_local::aad_de_recurso(recurso.id, creador))
+}
+
+/// Metadata en claro: con la clave de equipo (`shared_key`) o con la DEK propia.
+fn descifrar_metadata(
+    cliente: &Cliente,
+    sesion: &config::Sesion,
+    x25519: &x25519_dalek::StaticSecret,
+    equipo: &ClavesEquipo,
+    recurso: &api::RecursoResponse,
+) -> anyhow::Result<serde_json::Value> {
+    let dek_propia;
+    let clave = match (recurso.metadata_key_type.as_str(), recurso.metadata_key_id) {
+        ("shared_key", Some(id)) => equipo.get(&id).ok_or_else(|| anyhow::anyhow!("sin acceso a la clave de equipo {id}"))?,
+        _ => {
+            let sellada = match &recurso.own_sealed_dek_b64 {
+                Some(s) => s.clone(),
+                None => cliente.obtener_secreto(sesion.session_id, recurso.id)?.sealed_dek_b64,
+            };
+            dek_propia = crypto_local::abrir_dek(x25519, &B64.decode(&sellada)?)?;
+            &dek_propia
+        }
+    };
+    let nonce: [u8; 24] = B64
+        .decode(&recurso.metadata_nonce_b64)?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("metadata_nonce corrupto"))?;
+    let ciphertext = B64.decode(&recurso.metadata_ciphertext_b64)?;
+    crypto_local::descifrar_json(clave, &Envoltura { nonce, ciphertext }, &aad_del_recurso(recurso)?)
 }
 
 fn compartir(cliente: &Cliente, resource_id: Uuid, recipient_email: &str, level: &str) -> anyhow::Result<()> {
@@ -684,18 +734,16 @@ fn leer(cliente: &Cliente, resource_id: Uuid) -> anyhow::Result<()> {
     let sesion = config::cargar_sesion()?;
     let passphrase = leer_passphrase("Passphrase: ")?;
 
-    let (dek, secreto) = abrir_dek_del_recurso(cliente, &perfil, &sesion, resource_id, &passphrase)?;
+    let clave = crypto_local::reconstruir_clave_privada(&passphrase, &blob_desde_perfil(&perfil)?, &perfil.email, perfil.user_id)?;
+    let secreto = cliente.obtener_secreto(sesion.session_id, resource_id)?;
+    let dek = crypto_local::abrir_dek(&clave.x25519, &B64.decode(&secreto.sealed_dek_b64)?)?;
     let recurso = cliente.obtener_recurso(sesion.session_id, resource_id)?;
 
     // Mismo AAD fijo usado al crear (`resource_id` + `created_by` del dueño
     // original) — no depende de quién esté leyendo.
-    let aad = crypto_local::aad_de_recurso(recurso.id, recurso.created_by);
-    let metadata_nonce: [u8; 24] = B64
-        .decode(&recurso.metadata_nonce_b64)?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("metadata_nonce corrupto"))?;
-    let metadata_ciphertext = B64.decode(&recurso.metadata_ciphertext_b64)?;
-    let metadata = crypto_local::descifrar_json(&dek, &Envoltura { nonce: metadata_nonce, ciphertext: metadata_ciphertext }, &aad)?;
+    let aad = aad_del_recurso(&recurso)?;
+    let equipo = claves_de_equipo(cliente, &sesion, &clave.x25519)?;
+    let metadata = descifrar_metadata(cliente, &sesion, &clave.x25519, &equipo, &recurso)?;
 
     let secret_nonce: [u8; 24] = B64
         .decode(&secreto.secret_nonce_b64)?
@@ -724,16 +772,19 @@ fn listar(cliente: &Cliente, filtro: Option<&str>) -> anyhow::Result<()> {
         .transpose()
         .map_err(|e| anyhow::anyhow!("expresión de filtro inválida: {e}"))?;
 
+    // Una sola derivación de la clave privada (Argon2) para toda la lista.
+    let clave = crypto_local::reconstruir_clave_privada(&passphrase, &blob_desde_perfil(&perfil)?, &perfil.email, perfil.user_id)?;
+    let equipo = claves_de_equipo(cliente, &sesion, &clave.x25519)?;
     let recursos = cliente.listar_recursos(sesion.session_id)?;
     for recurso in recursos {
-        let (dek, _secreto) = abrir_dek_del_recurso(cliente, &perfil, &sesion, recurso.id, &passphrase)?;
-        let aad = crypto_local::aad_de_recurso(recurso.id, recurso.created_by);
-        let metadata_nonce: [u8; 24] = B64
-            .decode(&recurso.metadata_nonce_b64)?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("metadata_nonce corrupto"))?;
-        let metadata_ciphertext = B64.decode(&recurso.metadata_ciphertext_b64)?;
-        let metadata = crypto_local::descifrar_json(&dek, &Envoltura { nonce: metadata_nonce, ciphertext: metadata_ciphertext }, &aad)?;
+        // Un recurso que no se puede descifrar se avisa; no corta la lista.
+        let metadata = match descifrar_metadata(cliente, &sesion, &clave.x25519, &equipo, &recurso) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("Aviso: {} omitido: {e}", recurso.id);
+                continue;
+            }
+        };
 
         let coincide = match &programa {
             None => true,
@@ -744,7 +795,7 @@ fn listar(cliente: &Cliente, filtro: Option<&str>) -> anyhow::Result<()> {
                 contexto.add_variable("username", campo("username"))?;
                 contexto.add_variable("uri", campo("uri"))?;
                 contexto.add_variable("id", recurso.id.to_string())?;
-                contexto.add_variable("created_by", recurso.created_by.to_string())?;
+                contexto.add_variable("created_by", recurso.created_by.map(|id| id.to_string()).unwrap_or_default())?;
                 matches!(programa.execute(&contexto)?, cel_interpreter::Value::Bool(true))
             }
         };
@@ -779,7 +830,7 @@ fn secreto_principal(
     let secreto = cliente.obtener_secreto(sesion.session_id, resource_id)?;
     let dek = crypto_local::abrir_dek(x25519, &B64.decode(&secreto.sealed_dek_b64)?)?;
     let recurso = cliente.obtener_recurso(sesion.session_id, resource_id)?;
-    let aad = crypto_local::aad_de_recurso(recurso.id, recurso.created_by);
+    let aad = aad_del_recurso(&recurso)?;
     let secret_nonce: [u8; 24] = B64
         .decode(&secreto.secret_nonce_b64)?
         .try_into()
@@ -1064,4 +1115,37 @@ fn credencial_git(accion: &str) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sin red: las dos ramas de clave de metadata salen de lo ya descargado.
+    #[test]
+    fn metadata_con_clave_de_equipo_o_con_dek_propia() {
+        let privada = x25519_dalek::StaticSecret::from([7u8; 32]);
+        let publica = x25519_dalek::PublicKey::from(&privada).to_bytes();
+        let cliente = Cliente::nuevo("http://127.0.0.1:1".into(), None, None).unwrap();
+        let sesion = config::Sesion { session_id: Uuid::now_v7() };
+        let (id, creador, id_equipo) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let aad = crypto_local::aad_de_recurso(id, creador);
+        let valor = json!({ "name": "banco" });
+
+        for tipo in ["shared_key", "user_key"] {
+            let clave = crypto_local::generar_dek();
+            let sobre = crypto_local::cifrar_json(&clave, &valor, &aad).unwrap();
+            let recurso = api::RecursoResponse {
+                id,
+                metadata_ciphertext_b64: B64.encode(&sobre.ciphertext),
+                metadata_nonce_b64: B64.encode(sobre.nonce),
+                created_by: Some(creador),
+                metadata_key_type: tipo.to_string(),
+                metadata_key_id: (tipo == "shared_key").then_some(id_equipo),
+                own_sealed_dek_b64: (tipo == "user_key").then(|| B64.encode(crypto_local::sellar_dek_para(&publica, &clave))),
+            };
+            let equipo = ClavesEquipo::from([(id_equipo, clave)]);
+            assert_eq!(descifrar_metadata(&cliente, &sesion, &privada, &equipo, &recurso).unwrap(), valor);
+        }
+    }
 }

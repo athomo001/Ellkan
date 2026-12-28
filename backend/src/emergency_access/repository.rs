@@ -364,6 +364,7 @@ impl EmergencyAccessRequestRepository for PgEmergencyAccessRequestRepository {
             select r.id, r.emergency_access_id, r.requested_at, r.status, r.resolved_at, e.granter_id
             from emergency_access_requests r
             join emergency_access e on e.id = r.emergency_access_id
+            join organizations o on o.id = 1 and o.emergency_access_enabled
             where r.status = 'pending'
               and r.requested_at + (e.wait_time_days || ' days')::interval <= now()
             "#,
@@ -410,8 +411,9 @@ impl EmergencyAccessRequestRepository for PgEmergencyAccessRequestRepository {
             r#"
             with marcadas as (
                 update emergency_access_requests r set reminder_sent_at = now()
-                from emergency_access e
+                from emergency_access e, organizations o
                 where e.id = r.emergency_access_id
+                  and o.id = 1 and o.emergency_access_enabled
                   and r.status = 'pending'
                   and r.reminder_sent_at is null
                   and r.requested_at + e.wait_time_days * interval '12 hours' <= now()

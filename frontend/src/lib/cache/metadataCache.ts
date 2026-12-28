@@ -49,6 +49,19 @@ export function olvidarClaveDeCache(): void {
 	sessionStorage.removeItem(CLAVE_SESSION_STORAGE);
 }
 
+/** Al bloquear: se borran la clave y las entradas, que guardan las claves de
+ * cada recurso y alcanzarían para descifrarlos con la bóveda bloqueada. */
+export async function borrarCache(): Promise<void> {
+	if (typeof sessionStorage === 'undefined' || typeof indexedDB === 'undefined') return;
+	olvidarClaveDeCache();
+	try {
+		const db = await abrirDb();
+		db.transaction(STORE, 'readwrite').objectStore(STORE).clear();
+	} catch {
+		// Sin IndexedDB no hay nada guardado; la clave ya se descartó.
+	}
+}
+
 interface EntradaCache {
 	resourceId: string;
 	metadataNonceB64: string;

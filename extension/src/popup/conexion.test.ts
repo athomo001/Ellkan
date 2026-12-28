@@ -5,7 +5,14 @@
 // comportarse igual.
 
 import { describe, expect, it } from 'vitest';
-import { comandoDeConexion, hostnameParaFavicon, urlAbrible } from './conexion';
+import { comandoDeConexion, esHttpInseguro, hostnameParaFavicon, urlAbrible } from './conexion';
+
+it('esHttpInseguro avisa sólo de http:// fuera de este equipo', () => {
+	expect(esHttpInseguro('http://ellkan.lan:8080')).toBe(true);
+	for (const url of ['http://localhost:8080', 'http://127.0.0.1:1', 'https://ellkan.lan', 'ellkan-app://este-equipo', '']) {
+		expect(esHttpInseguro(url)).toBe(false);
+	}
+});
 
 describe('comandoDeConexion', () => {
 	it('arma el comando de cada protocolo y sólo muestra el puerto si no es el de siempre', () => {

@@ -40,6 +40,9 @@ pub trait DirectorySyncConfigRepository {
     /// directorio (se verifican en el login) y verificadas ahora.
     async fn marcar_gestionados(&self, external_ids: &[String]) -> Result<(), RepoError>;
 
+    /// ¿Hay cuentas que el directorio ya gestiona?
+    async fn hay_cuentas_gestionadas(&self) -> Result<bool, RepoError>;
+
     /// #53: sincronización automática y tope de bajas.
     async fn actualizar_sync_automatico(&self, habilitado: bool, intervalo: i32, tope: Option<i32>) -> Result<(), RepoError>;
 
@@ -258,6 +261,15 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    async fn hay_cuentas_gestionadas(&self) -> Result<bool, RepoError> {
+        let hay = sqlx::query_scalar!(
+            r#"select exists(select 1 from users where managed_by = 'directory_sync' and deleted_at is null) as "hay!""#
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(hay)
     }
 
     async fn obtener_credencial_bind(&self) -> Result<Option<(Vec<u8>, Vec<u8>)>, RepoError> {

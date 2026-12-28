@@ -80,6 +80,9 @@ pub async fn actualizar_config(
     Json(req): Json<ActualizarConfigRequest>,
 ) -> Result<Json<ConfigResponse>, ApiError> {
     let servicio = servicio(&state);
+    servicio
+        .validar_cambios(req.ldap_url.as_deref(), req.bind_password.as_deref(), &req.attribute_mapping)
+        .await?;
     // Primero la CA: si no es válida, no se guarda nada.
     servicio.actualizar_ca(req.ca_pem).await?;
     if req.directory_unreachable_policy.is_some() || req.grace_seconds.is_some() || req.session_revalidate_seconds.is_some() {

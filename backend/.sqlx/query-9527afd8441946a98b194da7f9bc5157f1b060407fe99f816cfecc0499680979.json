@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                insert into groups (name, managed_by_directory_sync)\n                values ($1, true)\n                on conflict (name) where parent_group_id is null and deleted_at is null\n                    do update set name = excluded.name where groups.managed_by_directory_sync\n                returning id\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "groups",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9527afd8441946a98b194da7f9bc5157f1b060407fe99f816cfecc0499680979"
+}

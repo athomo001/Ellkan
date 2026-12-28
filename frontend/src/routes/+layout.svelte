@@ -12,6 +12,12 @@
 	import { instalarRegistroEnArchivo } from '#lib/tauri/registro';
 	import { limpiarRestosWeb } from '#lib/crypto/totp-local';
 	import { escucharPuenteExtension } from '#lib/tauri/puenteExtension';
+	import { solicitudEmparejamiento, resolverEmparejamiento } from '#lib/tauri/emparejamiento';
+	import { retirarLlaveroViejo } from '#lib/crypto/llavero-local';
+	import { limpiarStoresEn } from '#lib/state/declarative-store';
+	import Modal from '#lib/components/Modal.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import { t } from '#lib/i18n';
 
 	let { children } = $props();
 
@@ -25,6 +31,8 @@
 	// lo que haya quedado guardado de antes (no-op en el escritorio).
 	$effect(() => {
 		limpiarRestosWeb();
+		// Desbloqueos rápidos que no pedían Windows Hello.
+		void retirarLlaveroViejo();
 	});
 
 	// El backend emite `cierre-solicitado` cuando el usuario cierra la ventana
@@ -84,8 +92,6 @@
 		return () => document.removeEventListener('click', alClickear);
 	});
 
-	import { clavesDesbloqueadas } from '#lib/state/session';
-
 	// Eventos nativos de Tauri (Bandeja y Atajo Global F-45, F-51)
 	$effect(() => {
 		if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
@@ -110,7 +116,8 @@
 			});
 
 			listen('bloquear-boveda', () => {
-				clavesDesbloqueadas.set(null);
+				// La rutina completa: claves y también los secretos en memoria.
+				limpiarStoresEn('lock');
 			}).then((unlisten) => {
 				desuscribirBloqueo = unlisten;
 			});
@@ -136,6 +143,14 @@
 
 <TitleBar />
 {@render children()}
+{#if $solicitudEmparejamiento}
+	<Modal titulo={$t.emparejar.titulo} onCerrar={() => resolverEmparejamiento(false)}>
+		<p>{$t.emparejar.texto}</p>
+		<p><strong>{$t.emparejar.codigo.replace('{codigo}', $solicitudEmparejamiento.codigo)}</strong></p>
+		<Button variant="primary" onclick={() => resolverEmparejamiento(true)}>{$t.emparejar.permitir}</Button>
+		<Button variant="ghost" onclick={() => resolverEmparejamiento(false)}>{$t.emparejar.rechazar}</Button>
+	</Modal>
+{/if}
 {#if mostrarCierre}
 	<CerrarAppDialogo onCerrar={() => (mostrarCierre = false)} />
 {/if}

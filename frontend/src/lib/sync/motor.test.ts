@@ -228,7 +228,7 @@ describe('sincronizarAhora', () => {
 		h.deltas.push(delta([{ ...recurso('r1'), deleted: true }]));
 		const r = await sincronizarAhora();
 		expect(r.recursosBorrados).toBe(1);
-		expect(escrituras()).toEqual([{ metodo: 'DELETE', ruta: '/resources/r1' }]);
+		expect(escrituras()).toEqual([{ metodo: 'DELETE', ruta: '/resources/r1/purge' }]);
 	});
 
 	it('con la sesión remota vencida pide otra y reintenta una vez', async () => {

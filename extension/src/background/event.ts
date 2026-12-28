@@ -12,7 +12,8 @@ import { VaultController } from './controllers/vault-controller';
 import { AutofillController } from './controllers/autofill-controller';
 import { LockService } from './services/lock-service';
 import { appEscritorioDisponible } from './transporte';
-import { abrirApp, conectarConApp, estadoApp } from './services/modo-app';
+import { abrirApp, conectarConApp, enModoApp, estadoApp } from './services/modo-app';
+import { secretoParaPagina } from '../shared/totp';
 import { hrefDelRemitente, revelarSiCorrespondeALaPagina, rutaPermitida } from './rutas-permitidas';
 import { coincidenciasE2E, secretoE2E } from './e2e-fixture';
 
@@ -65,10 +66,14 @@ function rutasDeContent(port: chrome.runtime.Port): Record<string, Handler> {
 		VAULT_REVELAR_SECRETO: (payload) => {
 			const resourceId = (payload as { resourceId?: unknown } | undefined)?.resourceId;
 			if (typeof resourceId !== 'string' || !resourceId) throw new Error('falta resourceId');
+			// A la página sólo van la contraseña y el código TOTP del momento:
+			// la clave TOTP no sale del service worker.
 			return revelarSiCorrespondeALaPagina(resourceId, href(payload), buscar, () =>
 				e2e ? Promise.resolve(secretoE2E(resourceId)) : VaultController.revelarSecreto({ resourceId })
-			);
+			).then(secretoParaPagina);
 		},
+		// Emparejada con la app, la extensión no crea claves: no se ofrece.
+		VAULT_PUEDE_CREAR: async () => !(await enModoApp()),
 		VAULT_CREAR: rutas.VAULT_CREAR
 	};
 }
@@ -81,7 +86,9 @@ export function registrarEventos(port: chrome.runtime.Port, worker: WorkerName):
 		// Cualquier mensaje real por un puerto ya autenticado cuenta como
 		// actividad (2026-08-15) — reprograma el timeout de inactividad de
 		// F-04, no sólo abrir el popup.
-		LockService.registrarActividad();
+		void LockService.registrarActividad();
+		// Al listar (cada apertura del popup) se relee la preferencia de auto-bloqueo.
+		if (mensaje.tipo === 'VAULT_LISTAR' && worker === 'QuickAccess') void LockService.sincronizarPreferencia();
 
 		const handler = rutaPermitida(worker, mensaje.tipo) ? propias[mensaje.tipo] : undefined;
 		if (!handler) {

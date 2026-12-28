@@ -510,6 +510,7 @@ impl ResourceRepository for PgResourceRepository {
             update resources
             set metadata_ciphertext = $1, metadata_nonce = $2, metadata_key_id = $3
             where id = $4 and metadata_key_id = $5 and deleted_at is null
+              and exists (select 1 from metadata_keys k where k.id = $3 and k.expired_at is null and k.deleted_at is null)
             "#,
             metadata_ciphertext,
             metadata_nonce,

@@ -37,18 +37,25 @@ impl Identificado {
     }
 }
 
-/// Id falso estable para un identificador sin cuenta, con forma de UUIDv7
-/// (marca de tiempo dentro del rango en que existen las cuentas reales).
-fn id_falso(secrets_key: &ClaveSecreta32, identificador: &str) -> Uuid {
+/// Id falso estable para un identificador sin cuenta, con forma de UUIDv7 y
+/// una fecha dentro del período en que esta instancia tiene cuentas
+/// (`desde_ms` = la primera). La semana se elige por puntaje (rendezvous): al
+/// pasar el tiempo la elegida casi nunca cambia, y cada vez menos.
+fn id_falso(secrets_key: &ClaveSecreta32, identificador: &str, desde_ms: u64, ahora_ms: u64) -> Uuid {
     use secrecy::ExposeSecret;
+    use sha2::{Digest, Sha256};
+    const SEMANA_MS: u64 = 7 * 24 * 3_600_000;
     let mut info = b"ellkan:v1:id-falso:".to_vec();
     info.extend_from_slice(identificador.trim().to_lowercase().as_bytes());
     let bloque = ellkan_crypto::derivacion::derivar_clave_desde_secreto(secrets_key.expose_secret(), &info);
     let b = bloque.expose_secret();
-    // 2026-07-23 (primer commit) + hasta ~120 días: fijo, nunca depende de «ahora».
-    const BASE_MS: u64 = 1_784_764_800_000;
-    const RANGO_MS: u64 = 120 * 24 * 3_600_000;
-    let ms = BASE_MS + u64::from_be_bytes(b[..8].try_into().expect("8 bytes")) % RANGO_MS;
+    let antiguedad = ahora_ms.saturating_sub(desde_ms);
+    // Sólo semanas completas, así la fecha nunca queda en el futuro.
+    let semana = (0..antiguedad / SEMANA_MS)
+        .max_by_key(|s| Sha256::new().chain_update(b).chain_update(s.to_be_bytes()).finalize().to_vec())
+        .unwrap_or(0);
+    let tramo = antiguedad.clamp(1, SEMANA_MS);
+    let ms = desde_ms + semana * SEMANA_MS + u64::from_be_bytes(b[..8].try_into().expect("8 bytes")) % tramo;
     let mut aleatorio = [0u8; 10];
     aleatorio.copy_from_slice(&b[8..18]);
     uuid::Builder::from_unix_timestamp_millis(ms, &aleatorio).into_uuid()
@@ -77,9 +84,20 @@ pub async fn identificar(pool: &sqlx::PgPool, secrets_key: &ClaveSecreta32, iden
         .map(|f| f.map(|f| (f.id, f.email)))
     }
     .map_err(|e| DomainError::Interno(RepoError::Database(e)))?;
+    // Siempre, exista o no la cuenta: misma cantidad de consultas.
+    let primera = sqlx::query_scalar!(r#"select min(created_at) from users"#)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| DomainError::Interno(RepoError::Database(e)))?;
+    let en_ms = |t: time::OffsetDateTime| (t.unix_timestamp_nanos() / 1_000_000) as u64;
+    let ahora = time::OffsetDateTime::now_utc();
     Ok(match fila {
         Some((id, email)) => Identificado { email, por_usuario, user_id: id },
-        None => Identificado { email: limpio.to_string(), por_usuario, user_id: id_falso(secrets_key, limpio) },
+        None => Identificado {
+            email: limpio.to_string(),
+            por_usuario,
+            user_id: id_falso(secrets_key, limpio, en_ms(primera.unwrap_or(ahora)), en_ms(ahora)),
+        },
     })
 }
 
@@ -90,9 +108,15 @@ mod tests {
     #[test]
     fn el_id_falso_es_estable_y_parece_un_uuidv7() {
         let clave = ClaveSecreta32::new(Box::new([7u8; 32]));
-        let a = id_falso(&clave, "Fantasma");
-        assert_eq!(a, id_falso(&clave, "fantasma "), "estable e insensible a mayúsculas");
-        assert_ne!(a, id_falso(&clave, "otro"));
+        let (desde, ahora) = (1_700_000_000_000u64, 1_700_000_000_000u64 + 90 * 24 * 3_600_000);
+        let id = |quien| id_falso(&clave, quien, desde, ahora);
+        let a = id("Fantasma");
+        assert_eq!(a, id("fantasma "), "estable e insensible a mayúsculas");
+        assert_ne!(a, id("otro"));
+        for quien in ["a", "b", "c", "d"] {
+            let (segundos, _) = id(quien).get_timestamp().expect("v7").to_unix();
+            assert!((desde / 1000..=ahora / 1000).contains(&segundos), "fecha entre la primera cuenta y hoy");
+        }
         assert_eq!(a.get_version_num(), 7);
     }
 }

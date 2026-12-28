@@ -13,7 +13,9 @@
 use uuid::Uuid;
 
 use crate::admin::repository::RoleRepository;
+use crate::audit::models::{AuditEventType, EventoAuditoria};
 use crate::error::DomainError;
+use crate::eventos::{DomainEvent, EmisorDeEventos};
 use crate::groups::repository::GroupMemberRepository;
 use crate::resources::models::NivelPermiso;
 use crate::resources::repository::PermissionRepository;
@@ -36,6 +38,7 @@ pub struct FolderService<'a, F, FI, P, GM, RR> {
     pub permisos: &'a P,
     pub grupos: &'a GM,
     pub roles: &'a RR,
+    pub eventos: EmisorDeEventos,
 }
 
 impl<'a, F, FI, P, GM, RR> FolderService<'a, F, FI, P, GM, RR>
@@ -258,6 +261,40 @@ where
         self.items
             .insertar_carpeta(grantee_user_id, folder_id, None, name_ciphertext_para_destinatario, name_nonce_para_destinatario)
             .await?;
+        self.auditar_permiso(
+            actor_id,
+            folder_id,
+            serde_json::json!({ "grantee_type": "user", "grantee_id": grantee_user_id, "level": nivel }),
+        );
+        Ok(())
+    }
+
+    fn auditar_permiso(&self, actor_id: Uuid, folder_id: Uuid, detalle: serde_json::Value) {
+        let _ = self.eventos.send(DomainEvent::Auditoria(
+            EventoAuditoria::nuevo(AuditEventType::PermissionGranted, Some(actor_id))
+                .con_sujeto("folder", folder_id)
+                .con_metadata(detalle),
+        ));
+    }
+
+    /// Deja de compartir una carpeta con un usuario o grupo (misma autoridad
+    /// que compartirla). No toca los permisos de los recursos que contiene:
+    /// ésos se revocan recurso por recurso.
+    pub async fn descompartir(&self, actor_id: Uuid, folder_id: Uuid, grantee_type: &str, grantee_id: Uuid) -> Result<(), DomainError> {
+        self.verificar_puede_compartir(actor_id, folder_id).await?;
+        let grantees = self.permisos.listar("folder", folder_id).await?;
+        if !grantees.iter().any(|g| g.grantee_type == grantee_type && g.grantee_id == grantee_id) {
+            return Err(DomainError::NotFound);
+        }
+        if !self.permisos.revocar_si_queda_otro_owner("folder", folder_id, grantee_type, grantee_id).await? {
+            return Err(DomainError::ValidacionInvalida("la carpeta se quedaría sin ningún Owner".into()));
+        }
+        self.items.quitar_a_quienes_perdieron_acceso(folder_id).await?;
+        self.auditar_permiso(
+            actor_id,
+            folder_id,
+            serde_json::json!({ "grantee_type": grantee_type, "grantee_id": grantee_id, "revoked": true }),
+        );
         Ok(())
     }
 
@@ -286,6 +323,11 @@ where
         for (user_id, name_ciphertext, name_nonce) in miembros {
             self.items.insertar_carpeta(*user_id, folder_id, None, name_ciphertext, name_nonce).await?;
         }
+        self.auditar_permiso(
+            actor_id,
+            folder_id,
+            serde_json::json!({ "grantee_type": "group", "grantee_id": group_id, "level": nivel }),
+        );
         Ok(())
     }
 

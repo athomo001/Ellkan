@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 use crate::auth::extractor::{AdminUser, AuthenticatedUser};
 use crate::auth::models::ResultadoVerify;
 use crate::error::ApiError;
+use crate::me::dto::ReautenticacionRequest;
+use crate::me::handlers::exigir_passphrase;
 use crate::state::AppState;
 
 use super::dto::{ActualizarSsoConfigRequest, CallbackQuery, LoginCompletoResponse, SsoConfigResponse, VincularResponse};
@@ -164,11 +166,27 @@ pub async fn redirect(State(state): State<AppState>, Path(provider): Path<String
 /// sesión de la organización a una cuenta que ya existe. Devuelve la URL del
 /// IdP y deja la cookie del `state`; al volver, el callback vincula la
 /// identidad a esta cuenta en vez de iniciar sesión.
-pub async fn vincular(State(state): State<AppState>, auth: AuthenticatedUser) -> Result<Response, ApiError> {
+pub async fn vincular(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(req): Json<ReautenticacionRequest>,
+) -> Result<Response, ApiError> {
+    exigir_passphrase(&state, auth.user_id, &req.auth_key_b64).await?;
     let (url, sso_state) = servicio(&state).iniciar(Some(auth.user_id)).await?;
     let mut respuesta = Json(VincularResponse { authorization_url: url }).into_response();
     respuesta.headers_mut().append(header::SET_COOKIE, cookie_state(&hash_state(&sso_state), 600));
     Ok(respuesta)
+}
+
+/// `POST /me/sso/unlink`: quita el vínculo, con la misma reautenticación.
+pub async fn desvincular(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(req): Json<ReautenticacionRequest>,
+) -> Result<StatusCode, ApiError> {
+    exigir_passphrase(&state, auth.user_id, &req.auth_key_b64).await?;
+    servicio(&state).desvincular(auth.user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn callback(
@@ -400,11 +418,22 @@ pub async fn ssf_eventos(State(state): State<AppState>, Path(provider): Path<Str
                 "cerrar_sesiones" => Some("update users set security_stamp = gen_random_uuid() where id = $1"),
                 _ => None,
             };
-            if let Some(sql) = sql
-                && let Err(e) = sqlx::query(sql).bind(uid).execute(&state.pool).await
-            {
-                tracing::error!(error = %e, "SSF: no se pudo aplicar el evento");
-                return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "").into_response();
+            if let Some(sql) = sql {
+                match sqlx::query(sql).bind(uid).execute(&state.pool).await {
+                    // La baja se anuncia como cualquier otra: el consumidor de
+                    // revocación avisa al escritorio que borre la bóveda.
+                    Ok(r) if accion == "desactivar" && r.rows_affected() == 1 => {
+                        let _ = state.eventos.send(crate::eventos::DomainEvent::Auditoria(
+                            crate::audit::models::EventoAuditoria::nuevo(crate::audit::models::AuditEventType::UserDeactivated, None)
+                                .con_sujeto("user", uid),
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::error!(error = %e, "SSF: no se pudo aplicar el evento");
+                        return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "").into_response();
+                    }
+                }
             }
         }
         let mut entrada = crate::audit::models::EventoAuditoria::nuevo(crate::audit::models::AuditEventType::SsfEventReceived, None)

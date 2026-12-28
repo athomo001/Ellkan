@@ -56,6 +56,19 @@ where
         Ok(self.usuarios.listar(start_index.max(1) - 1, count.clamp(1, 200)).await?)
     }
 
+    /// `filter=userName eq "…"` / `externalId eq "…"`: con lo que el IdP busca
+    /// la cuenta antes de darla de baja. Las creadas a mano no aparecen.
+    pub async fn filtrar(&self, atributo: &str, valor: &str) -> Result<Vec<ScimUser>, DomainError> {
+        let encontrado = if atributo.eq_ignore_ascii_case("userName") {
+            self.usuarios.buscar_por_email(valor).await?
+        } else if atributo.eq_ignore_ascii_case("externalId") {
+            self.usuarios.buscar_por_external_id(valor).await?
+        } else {
+            return Err(DomainError::ValidacionInvalida("sólo se filtra por userName o externalId".into()));
+        };
+        Ok(encontrado.into_iter().filter(|u| u.external_id.is_some()).collect())
+    }
+
     /// `PATCH /scim/v2/Users/{id}` — sólo soporta el caso real que F-18
     /// pide: activar/desactivar. Desactivar invalida sesiones activas de
     /// inmediato (mismo mecanismo que F-40/F-20, rotar `security_stamp`),

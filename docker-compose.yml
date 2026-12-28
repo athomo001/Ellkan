@@ -17,8 +17,10 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     container_name: ellkan
+    # Por defecto, todas las interfaces. Con un reverse proxy en esta máquina,
+    # `ELLKAN_BIND=127.0.0.1` (en .env) para que nadie lo saltee.
     ports:
-      - "${ELLKAN_PORT:-8080}:${ELLKAN_PORT:-8080}"
+      - "${ELLKAN_BIND:+${ELLKAN_BIND}:}${ELLKAN_PORT:-8080}:${ELLKAN_PORT:-8080}"
     environment:
       DATABASE_URL_FILE: /run/secrets/database_url
       ELLKAN_SECRETS_KEY_FILE: /run/secrets/ellkan_secrets_key

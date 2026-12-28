@@ -283,14 +283,18 @@ pub async fn send_test_email(pool: &PgPool, destinatario: &str) -> anyhow::Resul
 /// `--recipient` vacío/ausente falla en el parseo de `clap`, antes de
 /// llegar acá.
 pub fn backup_create(database_url: &str, output_path: &Path, recipient_str: &str) -> anyhow::Result<()> {
-    let resultado = backup_create_interno(database_url, output_path, recipient_str);
+    // Se escribe a un temporal y sólo un backup completo reemplaza al destino:
+    // una corrida fallida (ej. cron con la base caída) no destruye el anterior
+    // ni deja un `.age` a medias que parezca válido.
+    let mut nombre = output_path.as_os_str().to_owned();
+    nombre.push(format!(".{}.parcial", Uuid::now_v7()));
+    let temporal = std::path::PathBuf::from(nombre);
+    let resultado = backup_create_interno(database_url, &temporal, recipient_str).and_then(|()| {
+        std::fs::rename(&temporal, output_path)
+            .map_err(|e| anyhow::anyhow!("no se pudo dejar el backup en '{}': {e}", output_path.display()))
+    });
     if resultado.is_err() {
-        // Cubre TODO camino de falla posterior a `File::create` (pg_dump
-        // no encontrado, terminó con error, falla de E/S a mitad de
-        // streaming) — sin esto, un `pg_dump` ausente dejaba un archivo
-        // `.age` con sólo el header de `age` y nada más, que parece un
-        // artefacto real pero nunca va a descifrar a nada útil.
-        let _ = std::fs::remove_file(output_path);
+        let _ = std::fs::remove_file(&temporal);
     }
     resultado
 }
@@ -350,7 +354,8 @@ fn decodificar_porcentaje(valor: &str) -> anyhow::Result<String> {
 fn comando_postgres(programa: &str, database_url: &str) -> anyhow::Result<Command> {
     let (url_sin_password, password) = separar_password(database_url)?;
     let mut comando = Command::new(programa);
-    comando.arg(url_sin_password);
+    // Como opción y no posicional: el orden con el resto de los argumentos no importa.
+    comando.arg("--dbname").arg(url_sin_password);
     if let Some(p) = password {
         comando.env("PGPASSWORD", p);
     }
@@ -367,12 +372,14 @@ fn backup_create_interno(database_url: &str, output_path: &Path, recipient_str: 
     let mut writer = encryptor.wrap_output(salida)?;
 
     let mut hijo = comando_postgres("pg_dump", database_url)?
+        // Sin `OWNER TO`: restaurar con otro usuario de Postgres no debe fallar.
+        .arg("--no-owner")
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|e| anyhow::anyhow!("no se pudo ejecutar pg_dump (¿está en PATH? paquete postgresql-client): {e}"))?;
     let mut stdout_hijo = hijo.stdout.take().expect("stdout redirigido a un pipe");
     std::io::copy(&mut stdout_hijo, &mut writer)?;
-    writer.finish()?;
+    writer.finish()?.sync_all()?;
 
     let estado = hijo.wait()?;
     if !estado.success() {
@@ -380,6 +387,15 @@ fn backup_create_interno(database_url: &str, output_path: &Path, recipient_str: 
     }
     Ok(())
 }
+
+/// Primera sentencia del restore: sólo se restaura sobre una base sin tablas.
+/// Mezclar un dump con un esquema existente deja datos a medias.
+const EXIGIR_BASE_VACIA: &str = "do $$ begin
+  if exists (select 1 from pg_tables where schemaname not in ('pg_catalog', 'information_schema')) then
+    raise exception 'la base destino no está vacía: restaurá sobre una base recién creada, antes de arrancar el servidor';
+  end if;
+end $$;
+";
 
 /// Descifra en streaming (nunca un archivo intermedio en claro) y lo
 /// canaliza directo al stdin de `psql` — la clave privada de operaciones
@@ -397,20 +413,32 @@ pub fn backup_restore(database_url: &str, input_path: &Path, identity_str: &str)
         .decrypt(std::iter::once(&identity as &dyn age::Identity))
         .map_err(|_| anyhow::anyhow!("no se pudo descifrar — clave privada incorrecta o archivo corrupto"))?;
 
+    // Todo o nada: cualquier error de SQL corta y deshace la transacción entera.
     let mut hijo = comando_postgres("psql", database_url)?
+        .args(["--no-psqlrc", "--quiet", "--set", "ON_ERROR_STOP=1", "--single-transaction", "--file", "-"])
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| anyhow::anyhow!("no se pudo ejecutar psql (¿está en PATH? paquete postgresql-client): {e}"))?;
-    {
-        let mut stdin_hijo = hijo.stdin.take().expect("stdin redirigido a un pipe");
-        std::io::copy(&mut reader, &mut stdin_hijo)?;
-        // `stdin_hijo` se dropea acá (fin de este bloque), cerrando el pipe
-        // — es la señal que `psql` necesita para saber que el input terminó.
+    let mut stdin_hijo = hijo.stdin.take().expect("stdin redirigido a un pipe");
+    let copiado =
+        std::io::Write::write_all(&mut stdin_hijo, EXIGIR_BASE_VACIA.as_bytes()).and_then(|()| std::io::copy(&mut reader, &mut stdin_hijo));
+    if copiado.is_err() {
+        // Antes de cerrar el pipe: un EOF haría que `psql` confirme lo que
+        // alcanzó a recibir de un artefacto truncado o corrupto.
+        let _ = hijo.kill();
     }
+    // Cerrar el pipe es la señal de que el input terminó.
+    drop(stdin_hijo);
 
     let estado = hijo.wait()?;
+    // `BrokenPipe` = `psql` ya había salido; vale su código de salida.
+    if let Err(e) = copiado
+        && e.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        anyhow::bail!("el artefacto está incompleto o corrupto, no se restauró nada: {e}");
+    }
     if !estado.success() {
-        anyhow::bail!("psql (restore) terminó con error (código {:?})", estado.code());
+        anyhow::bail!("psql (restore) terminó con error (código {:?}); no se restauró nada", estado.code());
     }
     Ok(())
 }
@@ -479,6 +507,15 @@ mod tests {
         std::io::Read::read_to_end(&mut reader, &mut recuperado).unwrap();
 
         assert_eq!(recuperado, contenido_de_prueba);
+    }
+
+    #[test]
+    fn un_backup_fallido_conserva_el_anterior() {
+        let ruta = std::env::temp_dir().join(format!("ellkan-backup-{}.age", uuid::Uuid::now_v7()));
+        std::fs::write(&ruta, b"backup anterior").unwrap();
+        assert!(super::backup_create("postgres://x@127.0.0.1:1/x", &ruta, "clave-invalida").is_err());
+        assert_eq!(std::fs::read(&ruta).unwrap(), b"backup anterior");
+        std::fs::remove_file(&ruta).ok();
     }
 
     #[test]

@@ -6,6 +6,37 @@ Registro de cambios de Ellkan. Formato basado en [Keep a Changelog](https://keep
 
 ## [Sin publicar]
 
+### Correcciones de la revisión general
+
+**Antes de actualizar:**
+
+- La extensión se bloquea según tu preferencia (15 minutos por defecto) y pide autorización una vez para hablar con la app.
+- El desbloqueo rápido del escritorio hay que activarlo de nuevo. Ahora pide Windows Hello de verdad; en Linux y macOS queda apagado.
+- Los contactos de emergencia «solo lectura» hay que designarlos de nuevo.
+- El alta automática por SSO exige `email_verified` (Entra ID no lo envía por defecto).
+- Revisa los grupos armados a mano: miembros que entraron por un grupo del mismo nombre en el proveedor de identidad siguen dentro.
+
+**Seguridad**
+
+- La extensión ya no autorrellena la semilla TOTP, sino el código.
+- Un contacto de emergencia «solo lectura» ya no recibe la clave de firma.
+- SSO, SCIM y el directorio ya no adoptan grupos manuales por nombre.
+- `/sync` deja de entregar recursos revocados y el escritorio borra su copia.
+- Cambiar la frase o recuperar la cuenta borra las passkeys.
+- El canal entre la extensión y la app requiere emparejamiento.
+- Límites nuevos para códigos de dispositivo, desbloqueo, TOTP y enlaces externos.
+- Directorio: la contraseña guardada no se envía a otro servidor, cada operación LDAP tiene plazo y el identificador no se cambia con cuentas ya sincronizadas.
+- La firma de actualizaciones queda fuera del paso de compilación, y la publicación espera a las pruebas.
+- Dependencias con avisos actualizadas (`lettre`, `serde_json`, `vite`, `cross-spawn`).
+
+**Errores**
+
+- Restaurar un backup exige una base vacía y falla si algo sale mal; un backup fallido ya no borra el anterior.
+- Editar un SSH desde la extensión ya no borra la clave privada.
+- La barra «guardar contraseña» avisa cuando no puede guardar.
+- Purgar a quien creó un enlace externo ya no falla.
+- Los correos se reintentan durante horas y la auditoría no se descarta bajo carga.
+
 ### Directorio (LDAP / Active Directory) más fácil de configurar
 
 - **Tipo de directorio** (Active Directory, OpenLDAP u otro): al elegirlo se rellenan la clase de usuario, el filtro y los atributos.

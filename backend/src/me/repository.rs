@@ -209,6 +209,12 @@ impl ClavePrivadaRepository for PgPreferenciasRepository {
         )
         .execute(&mut *tx)
         .await?;
+        // Una passkey entra sin passphrase: si sobreviviera al cambio (o a la
+        // recuperación), quien la registró con una sesión robada volvería.
+        sqlx::query!(r#"delete from passkeys where user_id = $1"#, user_id).execute(&mut *tx).await?;
+        sqlx::query!(r#"delete from webauthn_ceremony_state where user_id = $1"#, user_id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(())
     }

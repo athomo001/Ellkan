@@ -11,6 +11,11 @@ use uuid::Uuid;
 pub struct SyncQuery {
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub since: Option<OffsetDateTime>,
+    /// Paginado opcional de `resources` (sin `limit` viene todo). Las páginas
+    /// siguientes se piden con el mismo `since` y `after = next_after`; hay
+    /// que guardar el `cursor` de la PRIMERA página.
+    pub limit: Option<i64>,
+    pub after: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,4 +78,7 @@ pub struct SyncResponse {
     pub resources: Vec<SyncResourceItem>,
     pub folders: Vec<SyncFolderItem>,
     pub tags: Vec<SyncTagItem>,
+    /// Presente si quedan más `resources` por pedir.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_after: Option<Uuid>,
 }

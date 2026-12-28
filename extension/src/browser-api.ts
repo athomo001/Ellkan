@@ -81,5 +81,12 @@ export const BrowserApi = {
 
 	async clearAlarm(name: string): Promise<boolean> {
 		return api.alarms.clear(name);
+	},
+
+	/** Pantalla bloqueada a nivel de sistema. Safari no tiene `idle`. */
+	onSistemaBloqueado(listener: () => void): void {
+		api.idle?.onStateChanged.addListener((estado) => {
+			if (estado === 'locked') listener();
+		});
 	}
 };

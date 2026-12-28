@@ -21,6 +21,7 @@
 import { cargarCrypto } from './wasm';
 import { bytesABase64, base64ABytes } from './b64';
 import { desbloquearConPassphrase } from './identity';
+import { authKeyDe } from './desbloqueo';
 import { api } from '#lib/api/client';
 import type { ClavesDesbloqueadas } from '#lib/state/session';
 
@@ -71,7 +72,8 @@ export async function registrarPasskey(email: string, passphrase: string, label?
 	requerirWebauthnJson();
 
 	const opciones = await api.post<{ publicKey: PublicKeyCredentialCreationOptionsJSON }>(
-		'/auth/webauthn/register/options'
+		'/auth/webauthn/register/options',
+		{ auth_key_b64: await authKeyDe(api.post, email, passphrase) }
 	);
 	const publicKey = conExtensionPrf(PublicKeyCredential.parseCreationOptionsFromJSON(opciones.publicKey));
 	const credencial = (await navigator.credentials.create({ publicKey })) as PublicKeyCredential | null;

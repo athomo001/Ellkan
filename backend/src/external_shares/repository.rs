@@ -12,8 +12,9 @@ use super::models::{ExternalSharePolicy, FilaExternalShare, FilaExternalShareRes
 pub trait ExternalShareRepository {
     async fn crear(&self, nuevo: &NuevoExternalShare) -> Result<FilaExternalShare, RepoError>;
     async fn obtener(&self, id: Uuid) -> Result<Option<FilaExternalShare>, RepoError>;
-    /// F-26 UI de gestión: shares creados por `creado_por`, más nuevos primero.
-    async fn listar_por_creador(&self, creado_por: Uuid) -> Result<Vec<FilaExternalShareResumen>, RepoError>;
+    /// F-26 UI de gestión: shares creados por `creado_por` (`None` = todos,
+    /// vista de admin), más nuevos primero.
+    async fn listar(&self, creado_por: Option<Uuid>) -> Result<Vec<FilaExternalShareResumen>, RepoError>;
     async fn revocar(&self, id: Uuid) -> Result<bool, RepoError>;
     /// Único punto de lectura del contenido — atómico (transacción +
     /// `FOR UPDATE`) para que dos requests concurrentes sobre un share con
@@ -88,11 +89,15 @@ impl ExternalShareRepository for PgExternalShareRepository {
         }))
     }
 
-    async fn listar_por_creador(&self, creado_por: Uuid) -> Result<Vec<FilaExternalShareResumen>, RepoError> {
+    async fn listar(&self, creado_por: Option<Uuid>) -> Result<Vec<FilaExternalShareResumen>, RepoError> {
         let filas = sqlx::query!(
-            r#"select id, password_protected, max_views, view_count, expires_at,
-                      revoked_at, burned_at, created_at
-               from external_shares where created_by = $1 order by created_at desc"#,
+            r#"select s.id, s.created_by, u.email as created_by_email, s.password_protected, s.max_views,
+                      s.view_count, s.expires_at, s.revoked_at, s.burned_at, s.created_at
+               from external_shares s
+               join users u on u.id = s.created_by
+               where $1::uuid is null or s.created_by = $1
+               order by s.created_at desc
+               limit 1000"#,
             creado_por,
         )
         .fetch_all(&self.pool)
@@ -102,6 +107,8 @@ impl ExternalShareRepository for PgExternalShareRepository {
             .into_iter()
             .map(|f| FilaExternalShareResumen {
                 id: f.id,
+                created_by: f.created_by,
+                created_by_email: f.created_by_email,
                 password_protected: f.password_protected,
                 max_views: f.max_views,
                 view_count: f.view_count,
@@ -130,8 +137,11 @@ impl ExternalShareRepository for PgExternalShareRepository {
         let fila = sqlx::query!(
             r#"
             select ciphertext, password_protected, password_salt, max_views, view_count,
-                   expires_at, revoked_at, burned_at
-            from external_shares where id = $1 for update
+                   expires_at, revoked_at, burned_at,
+                   (exists (select 1 from users u where u.id = s.created_by and u.active and u.deleted_at is null)
+                    and exists (select 1 from external_share_policy p where p.organization_id = 1 and p.enabled and p.allow_link)
+                   ) as "vigente!"
+            from external_shares s where id = $1 for update
             "#,
             id,
         )
@@ -157,6 +167,13 @@ impl ExternalShareRepository for PgExternalShareRepository {
                 .await?;
             tx.commit().await?;
             return Ok(ResultadoAcceso::Expirado);
+        }
+
+        // Creador bloqueado o función apagada: no se sirve, pero tampoco se
+        // quema (vuelve a andar si se revierte antes de que expire).
+        if !fila.vigente {
+            tx.commit().await?;
+            return Ok(ResultadoAcceso::NoEncontrado);
         }
 
         let Some(ciphertext) = fila.ciphertext else {

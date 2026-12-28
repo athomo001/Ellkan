@@ -16,7 +16,8 @@ import type { ItemVault, SecretoRevelado, DatosRecurso } from '../background/ser
 const MENSAJE_SESION_INVALIDA = 'La sesión ya no es válida. Iniciá sesión de nuevo.';
 const MENSAJE_SESION_VENCIDA = 'La sesión venció. Desbloqueá de nuevo para continuar.';
 const MARCA_SESION_INVALIDA = 'ellkan.aviso.sesion_invalida';
-import { comandoDeConexion, urlAbrible, hostnameParaFavicon } from './conexion';
+import { comandoDeConexion, urlAbrible, hostnameParaFavicon, esHttpInseguro } from './conexion';
+import { codigoTotp } from '../shared/totp';
 import { generarPassword, type ReglasCharset } from '../../../frontend/src/lib/crypto/passwordGenerator';
 import { evaluarFortaleza, cargarMedidor } from '../../../frontend/src/lib/crypto/passwordStrength';
 
@@ -415,7 +416,25 @@ let itemDetalleActual: ItemVault | null = null;
 let secretoRevelado: SecretoRevelado | null = null;
 let servidorActual = '';
 
+// En pantalla va el código del momento, nunca la clave; se renueva solo.
+let relojTotp: ReturnType<typeof setInterval> | undefined;
+
+function ocultarCodigoTotp(): void {
+	clearInterval(relojTotp);
+	detalleTotp.textContent = '••••••••';
+}
+
+async function mostrarCodigoTotp(clave: string): Promise<void> {
+	ocultarCodigoTotp();
+	const pintar = async () => {
+		detalleTotp.textContent = (await codigoTotp(clave)) ?? 'Clave TOTP no válida';
+	};
+	relojTotp = setInterval(() => void pintar(), 1000);
+	await pintar();
+}
+
 function abrirDetalle(item: ItemVault): void {
+	ocultarCodigoTotp();
 	itemDetalleActual = item;
 	secretoRevelado = null;
 
@@ -465,7 +484,7 @@ botonRevelarPassword.addEventListener('click', async () => {
 	const yaRevelada = botonRevelarPassword.getAttribute('aria-label') === 'Ocultar contraseña';
 	if (yaRevelada) {
 		detallePassword.textContent = '••••••••';
-		detalleTotp.textContent = '••••••••';
+		ocultarCodigoTotp();
 		detallePasswordFortaleza.classList.add('oculto');
 		botonRevelarPassword.textContent = '👁';
 		botonRevelarPassword.setAttribute('aria-label', 'Mostrar contraseña');
@@ -484,7 +503,7 @@ botonRevelarPassword.addEventListener('click', async () => {
 		detallePasswordFortaleza.className = `fortaleza-inline ${etiqueta.clase}`;
 
 		detalleTotpBloque.classList.toggle('oculto', !secreto.totpSecret);
-		if (secreto.totpSecret) detalleTotp.textContent = secreto.totpSecret;
+		if (secreto.totpSecret) await mostrarCodigoTotp(secreto.totpSecret);
 
 		detalleNotaBloque.classList.toggle('oculto', !secreto.notes);
 		if (secreto.notes) detalleNota.textContent = secreto.notes;
@@ -517,10 +536,12 @@ botonCopiarTotp.addEventListener('click', async () => {
 	botonCopiarTotp.disabled = true;
 	try {
 		const secreto = await obtenerSecretoRevelado();
-		await copiarTexto(secreto.totpSecret ?? '', botonCopiarTotp);
+		const codigo = await codigoTotp(secreto.totpSecret ?? '');
+		if (!codigo) throw new Error('La clave TOTP guardada no es válida.');
+		await copiarTexto(codigo, botonCopiarTotp);
 	} catch (error) {
 		botonCopiarTotp.disabled = false;
-		mostrarError(vaultError, error instanceof Error ? error.message : 'No se pudo copiar la clave TOTP.');
+		mostrarError(vaultError, error instanceof Error ? error.message : 'No se pudo copiar el código TOTP.');
 	}
 });
 
@@ -932,6 +953,9 @@ function mostrarSesionActiva(email: string, serverUrl: string): void {
 	void cliente.request('AUTH_LIMPIAR_MARCA_BLOQUEO');
 }
 
+/** Servidor `http://` para el que ya se mostró el aviso. */
+let httpAvisado = '';
+
 formLogin.addEventListener('submit', async (evento) => {
 	evento.preventDefault();
 	ocultarError(errorLogin);
@@ -939,6 +963,16 @@ formLogin.addEventListener('submit', async (evento) => {
 	const serverUrl = campoServidor.value.trim();
 	const email = campoEmail.value.trim();
 	const passphrase = campoPassphrase.value;
+
+	// Sin cifrado de transporte: se avisa y sólo sigue si se insiste.
+	if (esHttpInseguro(serverUrl) && serverUrl !== httpAvisado) {
+		httpAvisado = serverUrl;
+		mostrarError(
+			errorLogin,
+			'Aviso: este servidor usa http://, sin cifrar; otros en la red pueden leer o alterar lo que se envía. Usá https://, o pulsá «Iniciar sesión» otra vez para continuar igual.'
+		);
+		return;
+	}
 
 	botonLogin.disabled = true;
 	botonLogin.textContent = 'Iniciando sesión…';
@@ -1004,7 +1038,7 @@ formMfa.addEventListener('submit', async (evento) => {
 
 /** Reglas de sesión inteligentes (2026-08-15): reinicio de navegador pide
  * sólo la Contraseña Master (`forceMfa: false` — si el dispositivo ya está
- * confiado, el servidor no vuelve a pedir MFA); un lock por >6h de
+ * confiado, el servidor no vuelve a pedir MFA); un lock por
  * inactividad fuerza un código MFA real si la cuenta lo tiene configurado
  * (`forceMfa: true`, ver `backend/src/auth/service.rs::resolver_tras_f02`).
  * Servidor/email nunca se piden acá — ya vienen de `AUTH_ESTADO_CUENTA`. */

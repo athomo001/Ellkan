@@ -181,6 +181,19 @@
 		marcarActividad();
 	}
 
+	// Cualquier bloqueo (inactividad, bandeja, Win+L, Ctrl+L) deja las claves en
+	// `null`: la pantalla de bloqueo sale de ahí, no de quién lo pidió.
+	let habiaClaves = false;
+	$effect(() => {
+		if ($clavesDesbloqueadas) {
+			habiaClaves = true;
+			if (bloqueado) alDesbloquear();
+		} else if (habiaClaves) {
+			habiaClaves = false;
+			bloqueado = true;
+		}
+	});
+
 	// Los toggles rápidos (acá y en el nav) sólo aplican local al toque —
 	// para que el cambio no se pierda al loguearse en otro dispositivo,
 	// una vez logueado también se sincroniza a `/me/preferences` (fire and
@@ -399,7 +412,8 @@
 			{@render children()}
 		</main>
 	</div>
-	{#if bloqueado}
+	<!-- El Vault ya muestra la suya cuando no hay claves: una sola a la vez. -->
+	{#if bloqueado && $sesion.sessionId && page.url.pathname !== '/vault'}
 		<LockOverlay email={$sesion.email ?? ''} onDesbloqueado={alDesbloquear} />
 	{/if}
 {/if}

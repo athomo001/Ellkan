@@ -367,3 +367,40 @@ async fn probar_conexion_sin_guardar_dice_el_paso_que_falla_y_encuentra_al_usuar
     let (_, cuerpo) = probar(&entorno, sesion, &ldap_url(), None).await;
     assert_eq!(cuerpo["ok"], true, "{cuerpo:?}");
 }
+
+#[tokio::test]
+async fn no_se_puede_redirigir_la_clave_ni_cambiar_la_identidad_de_cuentas_sincronizadas() {
+    let entorno = common::levantar().await;
+    let admin = common::registrar(&entorno, "admin@test.ellkan").await;
+    common::promover_admin(&entorno.pool, admin.user_id).await;
+    let sesion = common::login(&entorno, &admin).await;
+    configurar(&entorno, sesion, &ldap_url(), false).await;
+
+    let guardar = async |url: &str, id: &str, clave: Option<&str>| {
+        entorno
+            .cliente
+            .put(format!("{}/admin/directory-sync/config", entorno.base))
+            .bearer_auth(sesion)
+            .json(&json!({
+                "ldap_url": url,
+                "bind_dn": "cn=admin,dc=ellkan-test,dc=example",
+                "bind_password": clave,
+                "base_dn": "ou=people,dc=ellkan-test,dc=example",
+                "attribute_mapping": { "external_id": id, "email": "mail", "display_name": "cn" },
+            }))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    assert_eq!(guardar("ldaps://otro.example", "uid", None).await, 400, "la clave guardada no va a otro servidor");
+    assert_eq!(guardar(&ldap_url(), "entryUUID", None).await, 200, "sin cuentas sincronizadas se puede cambiar");
+
+    sqlx::query("update users set managed_by = 'directory_sync' where id = $1")
+        .bind(admin.user_id)
+        .execute(&entorno.pool)
+        .await
+        .unwrap();
+    assert_eq!(guardar(&ldap_url(), "uid", None).await, 400);
+}

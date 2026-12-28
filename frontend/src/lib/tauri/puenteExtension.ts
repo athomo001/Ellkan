@@ -10,11 +10,12 @@ import { get } from 'svelte/store';
 import { clavesDesbloqueadas, sesion } from '#lib/state/session';
 import { listarRecursos, verSecreto, type Recurso } from '#lib/crypto/recursos';
 import { enModoEscritorio } from './conectar';
+import { estaEmparejado, pedirEmparejamiento } from './emparejamiento';
 
 interface Pedido {
 	id: number;
-	op: 'estado' | 'listar' | 'secreto' | 'buscar' | 'ssh_claves' | 'credencial_git';
-	args?: { id?: string; nombre?: string; host?: string };
+	op: 'estado' | 'listar' | 'secreto' | 'emparejar' | 'buscar' | 'ssh_claves' | 'credencial_git';
+	args?: { id?: string; nombre?: string; host?: string; token?: string };
 	/** `extension` o `terminal` (#65: CLI y agente SSH). Rust ya filtra qué op puede pedir cada uno. */
 	origen?: string;
 }
@@ -46,9 +47,16 @@ async function recursos(): Promise<Recurso[] | null> {
 
 async function contestar(p: Pedido): Promise<unknown> {
 	const claves = get(clavesDesbloqueadas);
+	// La extensión sólo ve la bóveda con un token que el usuario confirmó; la
+	// terminal tiene su propio interruptor en Ajustes.
+	if (p.origen !== 'terminal' && claves && (p.op === 'listar' || p.op === 'secreto') && !(await estaEmparejado(p.args?.token))) {
+		return { sin_emparejar: true };
+	}
 	switch (p.op) {
 		case 'estado':
 			return { bloqueada: !claves, email: get(sesion).email };
+		case 'emparejar':
+			return claves ? await pedirEmparejamiento(p.args?.token) : { bloqueada: true };
 		case 'listar': {
 			const lista = await recursos();
 			if (!lista) return { bloqueada: true };

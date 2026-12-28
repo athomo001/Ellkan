@@ -16,6 +16,9 @@ use crate::eventos::{DomainEvent, EmisorDeEventos};
 use super::models::{ExternalSharePolicy, FilaExternalShare, FilaExternalShareResumen, NuevoExternalShare, ResultadoAcceso};
 use super::repository::{ExternalSharePolicyRepository, ExternalShareRepository};
 
+/// Tope de vistas de un enlace.
+const MAX_VISTAS: i32 = 100;
+
 pub struct ExternalShareService<'a, S, P> {
     pub shares: &'a S,
     pub policy: &'a P,
@@ -55,8 +58,8 @@ where
         }
 
         let max_views = max_views.unwrap_or(1);
-        if max_views < 1 {
-            return Err(DomainError::ValidacionInvalida("max_views debe ser al menos 1".into()));
+        if !(1..=MAX_VISTAS).contains(&max_views) {
+            return Err(DomainError::ValidacionInvalida(format!("max_views debe estar entre 1 y {MAX_VISTAS}")));
         }
         if expires_in_hours < 1 {
             return Err(DomainError::ValidacionInvalida("expires_in_hours debe ser al menos 1".into()));
@@ -98,12 +101,17 @@ where
     }
 
     pub async fn listar(&self, actor_id: Uuid) -> Result<Vec<FilaExternalShareResumen>, DomainError> {
-        Ok(self.shares.listar_por_creador(actor_id).await?)
+        Ok(self.shares.listar(Some(actor_id)).await?)
     }
 
-    pub async fn revocar(&self, actor_id: Uuid, id: Uuid) -> Result<(), DomainError> {
+    /// Sólo para admin (lo garantiza el extractor del Controller).
+    pub async fn listar_todos(&self) -> Result<Vec<FilaExternalShareResumen>, DomainError> {
+        Ok(self.shares.listar(None).await?)
+    }
+
+    pub async fn revocar(&self, actor_id: Uuid, id: Uuid, es_admin: bool) -> Result<(), DomainError> {
         let fila = self.shares.obtener(id).await?.ok_or(DomainError::NotFound)?;
-        if fila.created_by != actor_id {
+        if !es_admin && fila.created_by != actor_id {
             return Err(DomainError::PermissionDenied);
         }
         if fila.revoked_at.is_some() || fila.burned_at.is_some() {

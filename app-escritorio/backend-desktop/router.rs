@@ -594,6 +594,7 @@ fn servicio_carpetas(
         permisos: &state.permisos,
         grupos: &state.miembros_de_grupo,
         roles: &state.roles,
+        eventos: state.eventos.clone(),
     }
 }
 
@@ -991,6 +992,19 @@ async fn eliminar_recurso(
     Ok(())
 }
 
+/// `DELETE /resources/{id}/purge` — lo usa el sync cuando el servidor informa
+/// que el recurso se borró o que esta cuenta perdió el acceso. A diferencia del
+/// borrado normal no deja la fila marcada: el cifrado desaparece de la base, y
+/// si le devuelven el acceso se puede volver a crear con el mismo id.
+async fn purgar_recurso(
+    State(state): State<AppStateDesktop>,
+    auth: AuthenticatedUserDesktop,
+    Path(resource_id): Path<Uuid>,
+) -> Result<(), ApiError> {
+    state.recursos.purgar(resource_id, auth.user_id).await.map_err(|e| interno(e.into()))?;
+    Ok(())
+}
+
 /// La carga del Vault pide además `/metadata-keys`/`/password-policy`
 /// (hallazgo real probando en vivo: `crearRecurso`/`listarRecursos` llaman
 /// primero a `GET /metadata-keys` — sin este endpoint devolvía 404 y
@@ -1057,21 +1071,35 @@ fn fmt_dt_json(dt: OffsetDateTime) -> String {
 }
 
 /// `GET/PUT /me/preferences` — el layout las pide siempre para pisar el
-/// default local (F-30/F-31/F-39). Sin tabla en este modo todavía: `GET`
-/// devuelve un default fijo, `PUT` acepta y devuelve eco de lo que mandó el
-/// cliente (no persiste entre reinicios — limitación conocida, no bloquea
-/// el uso normal dentro de una misma sesión de la app).
-async fn preferencias_default() -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "locale": "es",
-        "theme": "dark",
-        "clipboard_clear_minutes": 30,
-        "auto_lock_minutes": null,
-    }))
+/// default local (F-30/F-31/F-39). Se guardan en `preferencias.json`: antes
+/// `GET` devolvía el auto-bloqueo apagado y lo desactivaba en cada inicio.
+const ARCHIVO_PREFERENCIAS: &str = "preferencias.json";
+
+fn leer_preferencias(datadir: &std::path::Path) -> serde_json::Value {
+    std::fs::read(datadir.join(ARCHIVO_PREFERENCIAS))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| {
+            serde_json::json!({
+                "locale": "es",
+                "theme": "dark",
+                "clipboard_clear_minutes": 1,
+                "auto_lock_minutes": 15,
+            })
+        })
 }
 
-async fn preferencias_actualizar(Json(req): Json<serde_json::Value>) -> Json<serde_json::Value> {
-    Json(req)
+async fn preferencias_obtener(State(state): State<AppStateDesktop>) -> Json<serde_json::Value> {
+    Json(leer_preferencias(&state.datadir))
+}
+
+async fn preferencias_actualizar(
+    State(state): State<AppStateDesktop>,
+    _auth: AuthenticatedUserDesktop,
+    Json(req): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    std::fs::write(state.datadir.join(ARCHIVO_PREFERENCIAS), req.to_string()).map_err(|e| interno(e.into()))?;
+    Ok(Json(req))
 }
 
 /// `GET /export-policy` — modo escritorio: siempre habilitado, no hay
@@ -1813,6 +1841,7 @@ pub fn construir_router_desktop(estado: AppStateDesktop) -> Router {
         .route("/resources/metadata-only", post(crear_recurso_metadata_only))
         .route("/resources/{id}", get(obtener_recurso).put(editar_recurso).delete(eliminar_recurso))
         .route("/resources/{id}/metadata-only", put(actualizar_recurso_metadata_only))
+        .route("/resources/{id}/purge", axum::routing::delete(purgar_recurso))
         .route("/resources/{id}/metadata-dek", get(obtener_metadata_dek))
         .route("/resources/{id}/type", put(cambiar_tipo_recurso))
         .route("/resources/{id}/secret", get(obtener_secreto))
@@ -1828,7 +1857,7 @@ pub fn construir_router_desktop(estado: AppStateDesktop) -> Router {
         .route("/password-policy", get(password_policy_default))
         .route("/me", get(me_perfil))
         .route("/me/permissions", get(me_permisos))
-        .route("/me/preferences", get(preferencias_default).put(preferencias_actualizar))
+        .route("/me/preferences", get(preferencias_obtener).put(preferencias_actualizar))
         .route("/me/email", put(cambiar_email_local))
         .route("/me/kdf-upgrade", post(mejorar_kdf_local))
         // 2 MB de imagen pasan de 2.6 MB en base64, más que el límite por

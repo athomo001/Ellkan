@@ -70,4 +70,35 @@ async fn cinco_codigos_incorrectos_invalidan_el_desafio_aunque_despues_llegue_el
         .await
         .unwrap();
     assert_ne!(resp.status(), 200, "tras 5 fallos el desafío ya no acepta ni el código correcto");
+
+    // El tope por cuenta: con 20 fallos en 24 h no se abren más desafíos.
+    sqlx::query("update device_challenges set failed_attempts = 20 where user_id = $1")
+        .bind(usuario.user_id)
+        .execute(&entorno.pool)
+        .await
+        .unwrap();
+    let cuerpo: Value = entorno
+        .cliente
+        .post(format!("{}/auth/challenge", entorno.base))
+        .json(&json!({ "email": usuario.email }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let nonce = B64.decode(cuerpo["nonce_b64"].as_str().unwrap()).unwrap();
+    let resp = entorno
+        .cliente
+        .post(format!("{}/auth/verify", entorno.base))
+        .json(&json!({
+            "email": usuario.email,
+            "nonce_b64": B64.encode(&nonce),
+            "signature_b64": B64.encode(usuario.ed25519.firmante().sign(&nonce).to_bytes()),
+            "device_token_hash_b64": B64.encode(Sha256::digest(usuario.device_token)),
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 429);
 }

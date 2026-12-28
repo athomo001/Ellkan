@@ -84,3 +84,10 @@ pub struct CambiarPassphraseRequest {
     pub challenge_nonce_b64: String,
     pub signature_b64: String,
 }
+
+/// Prueba de que quien tiene la sesión conoce la passphrase: la misma
+/// `auth_key` que pide `/auth/key-material`.
+#[derive(Debug, Deserialize)]
+pub struct ReautenticacionRequest {
+    pub auth_key_b64: String,
+}

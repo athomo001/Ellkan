@@ -8,6 +8,8 @@ use webauthn_rs::prelude::{CreationChallengeResponse, RequestChallengeResponse};
 use crate::auth::extractor::AuthenticatedUser;
 use crate::b64;
 use crate::error::{ApiError, DomainError};
+use crate::me::dto::ReautenticacionRequest;
+use crate::me::handlers::exigir_passphrase;
 use crate::state::AppState;
 
 use super::dto::{
@@ -45,7 +47,13 @@ fn a_response(p: PasskeyRow) -> PasskeyResponse {
     }
 }
 
-pub async fn register_options(State(state): State<AppState>, auth: AuthenticatedUser) -> Result<Json<CreationChallengeResponse>, ApiError> {
+pub async fn register_options(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(req): Json<ReautenticacionRequest>,
+) -> Result<Json<CreationChallengeResponse>, ApiError> {
+    // Sin ceremonia iniciada acá, `register/verify` no acepta nada.
+    exigir_passphrase(&state, auth.user_id, &req.auth_key_b64).await?;
     let ccr = servicio(&state).iniciar_registro(auth.user_id).await?;
     Ok(Json(ccr))
 }

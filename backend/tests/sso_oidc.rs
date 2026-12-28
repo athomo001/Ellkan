@@ -177,7 +177,12 @@ async fn cuenta_local_se_vincula_desde_su_sesion_y_despues_entra_por_sso() {
 
     // 2. Alice, con su sesión, pide vincular.
     let sesion_alice = common::login(&entorno, &alice).await;
-    let resp = kc.post(format!("{}/me/sso/link", entorno.base)).bearer_auth(sesion_alice).send().await.unwrap();
+    let link = format!("{}/me/sso/link", entorno.base);
+    let mala = json!({ "auth_key_b64": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [0u8; 32]) });
+    let resp = kc.post(&link).bearer_auth(sesion_alice).json(&mala).send().await.unwrap();
+    assert_eq!(resp.status(), 403, "una sesión sin la passphrase no vincula");
+    let reauth = common::reautenticacion(&entorno, &alice).await;
+    let resp = kc.post(&link).bearer_auth(sesion_alice).json(&reauth).send().await.unwrap();
     assert_eq!(resp.status(), 200);
     let cuerpo: Value = resp.json().await.unwrap();
     let auth_url = cuerpo["authorization_url"].as_str().unwrap();

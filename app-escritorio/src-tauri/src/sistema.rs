@@ -418,6 +418,13 @@ mod windows_impl {
     resultado
   }
 
+  /// Cambia cada vez que alguien escribe en el portapapeles; se lee sin foco
+  /// y sin abrirlo.
+  pub fn secuencia_portapapeles() -> u32 {
+    // SAFETY: sin argumentos ni estado propio.
+    unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+  }
+
   /// Vacía el portapapeles (la auto-limpieza de un secreto copiado).
   pub fn vaciar_portapapeles(hwnd: windows::Win32::Foundation::HWND) -> Result<(), String> {
     use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard};
@@ -516,8 +523,8 @@ mod windows_impl {
 #[cfg(windows)]
 pub use windows_impl::{
   autostart_activo, borrar_credencial_rdp, borrar_credenciales_llavero, configurar_autostart, configurar_enlaces, copiar_sin_historial,
-  enlaces_activos, guardar_credencial_rdp, preguntar_borrar_datos, quitar_host_nativo, registrar_host_nativo, simular_bloqueo,
-  vaciar_portapapeles, vigilar_bloqueo,
+  enlaces_activos, guardar_credencial_rdp, preguntar_borrar_datos, quitar_host_nativo, registrar_host_nativo, secuencia_portapapeles,
+  simular_bloqueo, vaciar_portapapeles, vigilar_bloqueo,
 };
 
 #[cfg(all(test, windows))]

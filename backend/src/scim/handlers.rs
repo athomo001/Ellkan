@@ -18,7 +18,7 @@ use ellkan_crypto::aleatoriedad::bytes_aleatorios;
 
 use super::dto::{
     CrearScimUserRequest, ListarScimQuery, PatchScimUserRequest, ScimErrorResponse, ScimListResponse, ScimTokenResponse,
-    ScimTokenRowResponse, ScimUserResponse,
+    ScimTokenRowResponse, ScimUserResponse, como_booleano, filtro_eq,
 };
 use super::extractor::ScimAuth;
 use super::models::ResultadoCrearUsuario;
@@ -97,7 +97,16 @@ pub async fn listar_usuarios(
     _auth: ScimAuth,
     Query(query): Query<ListarScimQuery>,
 ) -> Result<Json<ScimListResponse>, ApiError> {
-    let (usuarios, total) = servicio(&state).listar(query.start_index, query.count).await?;
+    let (usuarios, total) = match query.filter.as_deref() {
+        Some(f) => {
+            let (atributo, valor) =
+                filtro_eq(f).ok_or_else(|| crate::error::DomainError::ValidacionInvalida("filtro no soportado".into()))?;
+            let usuarios = servicio(&state).filtrar(atributo, valor).await?;
+            let total = usuarios.len() as i64;
+            (usuarios, total)
+        }
+        None => servicio(&state).listar(query.start_index, query.count).await?,
+    };
     Ok(Json(ScimListResponse {
         schemas: vec!["urn:ietf:params:scim:api:messages:2.0:ListResponse".to_string()],
         total_results: total,
@@ -125,11 +134,11 @@ pub async fn patch_usuario(
     Json(req): Json<PatchScimUserRequest>,
 ) -> Response {
     let activo = req.operations.iter().find_map(|op| {
-        let toca_active = op.path.as_deref() == Some("active") || op.value.get("active").is_some();
+        let toca_active = op.path.as_deref().is_some_and(|p| p.eq_ignore_ascii_case("active")) || op.value.get("active").is_some();
         if !toca_active {
             return None;
         }
-        op.value.as_bool().or_else(|| op.value.get("active").and_then(|v| v.as_bool()))
+        como_booleano(&op.value).or_else(|| op.value.get("active").and_then(como_booleano))
     });
 
     let Some(activo) = activo else {
@@ -140,4 +149,28 @@ pub async fn patch_usuario(
         Ok(u) => Json(ScimUserResponse::from(u)).into_response(),
         Err(e) => ApiError::from(e).into_response(),
     }
+}
+
+/// `PUT /scim/v2/Users/{id}`: de la representación completa sólo se aplica
+/// `active` (lo demás lo administra la propia cuenta).
+pub async fn reemplazar_usuario(
+    State(state): State<AppState>,
+    _auth: ScimAuth,
+    Path(id): Path<Uuid>,
+    Json(req): Json<serde_json::Value>,
+) -> Result<Json<ScimUserResponse>, ApiError> {
+    let actual = servicio(&state).obtener(id).await?;
+    let u = match req.get("active").and_then(como_booleano) {
+        // Sólo si cambia: cada escritura cierra las sesiones de la cuenta.
+        Some(activo) if activo != actual.active => servicio(&state).actualizar_activo(id, activo).await?,
+        _ => actual,
+    };
+    Ok(Json(u.into()))
+}
+
+/// `DELETE /scim/v2/Users/{id}`: baja. La cuenta se desactiva; purgarla sigue
+/// siendo decisión de un admin.
+pub async fn eliminar_usuario(State(state): State<AppState>, _auth: ScimAuth, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    servicio(&state).actualizar_activo(id, false).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

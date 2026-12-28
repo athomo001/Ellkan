@@ -8,16 +8,18 @@
 name: CI
 
 on:
-  push:
-    branches: [main, develop]
+  # En `main` y `develop` lo llama Release, que no publica si esto falla.
+  workflow_call:
   pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Con el nombre del workflow: llamado desde Release no comparte grupo con
+  # otras corridas. En `main` nunca se cancela (cortaría la publicación).
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -291,7 +293,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: extension/pnpm-lock.yaml
       - name: Dependencias
-        run: pnpm -C extension install --frozen-lockfile
+        run: |
+          pnpm -C extension install --frozen-lockfile
+          # La extensión importa código de `frontend/src`, cuyo tsconfig
+          # extiende uno que vive en las dependencias del frontend.
+          pnpm -C frontend install --frozen-lockfile
       - name: Build e2e (fixture, nunca se empaqueta)
         working-directory: extension
         run: ELLKAN_E2E=1 BROWSER=${{ matrix.navegador }} node build.mjs

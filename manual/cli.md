@@ -83,7 +83,7 @@ DATABASE_URL="postgres://ellkan:$(cat secrets/postgres_password.txt)@localhost:5
 | `recover-setup --user <email> [--create]` | Recupera/genera el setup inicial de una cuenta a medio onboarding. |
 | `send-test-email --to <email>` | Verifica que la cola de notificaciones + el poller de envío SMTP funcionan de punta a punta, sin disparar un flujo de negocio real. |
 | `backup create --output <archivo> [--recipient <clave-age>]` | Backup cifrado del sistema completo (streaming, `age`). La clave pública de destino también se puede fijar con `ELLKAN_BACKUP_RECIPIENT`. Sin clave configurada, falla antes de tocar la base de datos. |
-| `backup restore --input <archivo> [--identity <clave-privada-age>]` | Restaura desde un backup — exige la clave privada `age` correspondiente, que nunca vive en la instancia. |
+| `backup restore --input <archivo> [--identity <clave-privada-age>]` | Restaura desde un backup sobre una base **vacía**, todo o nada — exige la clave privada `age` correspondiente, que nunca vive en la instancia. Pasos en [instalacion.md](instalacion.md#backup-y-restauración). |
 
 ## Filtros CEL (`list --filter`)
 

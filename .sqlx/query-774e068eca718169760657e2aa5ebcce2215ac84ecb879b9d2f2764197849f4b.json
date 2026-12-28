@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from webauthn_ceremony_state where user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "774e068eca718169760657e2aa5ebcce2215ac84ecb879b9d2f2764197849f4b"
+}

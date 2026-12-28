@@ -101,6 +101,10 @@ pub trait FolderItemRepository {
     /// nunca sola (la carpeta ya se validó vacía antes de llegar acá).
     async fn quitar_de_todos_los_arboles(&self, folder_id: Uuid) -> Result<(), RepoError>;
 
+    /// Tras revocar un permiso: saca la carpeta del árbol de quien ya no tiene
+    /// ninguno (directo ni por grupo) y sube a la raíz lo que tenía adentro.
+    async fn quitar_a_quienes_perdieron_acceso(&self, folder_id: Uuid) -> Result<(), RepoError>;
+
     /// F-47 (sync): nodos del árbol de `user_id` (carpetas vivas) creados o
     /// reposicionados/renombrados desde `desde`.
     async fn cambios_desde(&self, user_id: Uuid, desde: OffsetDateTime) -> Result<Vec<NodoDeArbol>, RepoError>;
@@ -352,6 +356,31 @@ impl FolderItemRepository for PgFolderItemRepository {
         sqlx::query!(r#"delete from folder_items where child_folder_id = $1"#, folder_id)
             .execute(&self.pool)
             .await?;
+        Ok(())
+    }
+
+    async fn quitar_a_quienes_perdieron_acceso(&self, folder_id: Uuid) -> Result<(), RepoError> {
+        sqlx::query!(
+            r#"
+            with sin_acceso as (
+                delete from folder_items fi
+                where fi.child_folder_id = $1 and not exists (
+                    select 1 from permissions p
+                    where p.subject_type = 'folder' and p.subject_id = $1
+                      and ((p.grantee_type = 'user' and p.grantee_id = fi.user_id)
+                        or (p.grantee_type = 'group' and p.grantee_id in (
+                            select gm.group_id from group_members gm where gm.user_id = fi.user_id
+                        )))
+                )
+                returning fi.user_id
+            )
+            update folder_items set folder_id = null, updated_at = now()
+            where folder_id = $1 and user_id in (select user_id from sin_acceso)
+            "#,
+            folder_id,
+        )
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

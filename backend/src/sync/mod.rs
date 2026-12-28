@@ -14,3 +14,4 @@
 pub mod avisos;
 pub mod dto;
 pub mod handlers;
+pub mod repository;

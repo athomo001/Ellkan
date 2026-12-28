@@ -65,6 +65,7 @@ fn nombre_de_grupo_valido(prefijo: &str, base: &str) -> Option<String> {
 /// leer (sin permiso, DN que no existe): se vincula por el DN.
 async fn id_estable_de_dn(ldap: &mut ldap3::Ldap, dn: &str) -> Option<String> {
     let (filas, _) = ldap
+        .with_timeout(PLAZO_LDAP)
         .search(dn, Scope::Base, "(objectClass=*)", vec!["entryUUID", "objectGUID"])
         .await
         .ok()?
@@ -79,6 +80,10 @@ async fn id_estable_de_dn(ldap: &mut ldap3::Ldap, dn: &str) -> Option<String> {
         .and_then(|v| v.first())
         .map(|b| format!("guid:{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()))
 }
+
+/// Plazo de cada operación LDAP: sin él, un directorio colgado deja esperando
+/// al login y la política de «sin respuesta» nunca se aplica.
+pub(crate) const PLAZO_LDAP: Duration = Duration::from_secs(15);
 
 /// `objectGUID` de Active Directory es binario: se guarda en hexadecimal.
 fn es_guid(campo: &str) -> bool {
@@ -126,7 +131,7 @@ pub(crate) fn certificados_de(pem: &str) -> Result<Vec<CertificateDer<'static>>,
 /// Abre la conexión cifrada, sin bind. La CA propia se suma a las del
 /// sistema, no las reemplaza.
 pub(crate) async fn abrir_ldap(url: &str, ca_pem: Option<&str>) -> Result<ldap3::Ldap, DirectorySyncError> {
-    let insegura = std::env::var("ELLKAN_DIRECTORY_SYNC_INSECURE_TLS").is_ok();
+    let insegura = std::env::var("ELLKAN_DIRECTORY_SYNC_INSECURE_TLS").is_ok_and(|v| v == "1");
     let mut settings = LdapConnSettings::new()
         .set_starttls(url.starts_with("ldap://"))
         .set_conn_timeout(Duration::from_secs(10))
@@ -235,7 +240,8 @@ pub(crate) async fn conectar_ldap(
 
     let mut ldap = abrir_ldap(url, cfg.ca_pem.as_deref()).await?;
 
-    ldap.simple_bind(bind_dn, &bind_password)
+    ldap.with_timeout(PLAZO_LDAP)
+        .simple_bind(bind_dn, &bind_password)
         .await
         .and_then(|r| r.success())
         .map_err(|e| DirectorySyncError::Ldap(e.to_string()))?;
@@ -300,7 +306,7 @@ where
             return Err(DomainError::ValidacionInvalida("group_membership_attribute no puede estar vacío".into()));
         }
 
-        let (cifrado, nonce) = match bind_password {
+        let (cifrado, nonce) = match bind_password.filter(|p| !p.is_empty()) {
             Some(pw) => {
                 let envoltura = aead::cifrar(self.secrets_key, pw.as_bytes(), b"directory_sync_bind_password").expect("cifrar no falla");
                 (Some(envoltura.ciphertext), Some(envoltura.nonce.to_vec()))
@@ -331,6 +337,32 @@ where
         )));
 
         self.config().await
+    }
+
+    /// Cambios que no se pueden aceptar. Va antes de guardar nada.
+    pub async fn validar_cambios(
+        &self,
+        ldap_url: Option<&str>,
+        bind_password: Option<&str>,
+        attribute_mapping: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), DomainError> {
+        let actual = self.config().await?;
+        // La contraseña guardada no se le manda a un servidor distinto.
+        let cambia_servidor = actual.ldap_url.is_some() && actual.ldap_url.as_deref() != ldap_url;
+        if cambia_servidor && bind_password.is_none_or(str::is_empty) && self.config.obtener_credencial_bind().await?.is_some() {
+            return Err(DomainError::ValidacionInvalida(
+                "al cambiar el servidor hay que escribir de nuevo la contraseña".into(),
+            ));
+        }
+        // Con otro atributo de identidad, las cuentas ya sincronizadas no se
+        // encontrarían al entrar y se desactivarían como borradas.
+        let id = |m: &std::collections::BTreeMap<String, String>| m.get("external_id").map_or("uid", String::as_str).to_lowercase();
+        if id(&actual.attribute_mapping) != id(attribute_mapping) && self.config.hay_cuentas_gestionadas().await? {
+            return Err(DomainError::ValidacionInvalida(
+                "no se puede cambiar el atributo de ID externo: ya hay cuentas sincronizadas que dejarían de reconocerse".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// `None` = sin cambio; vacío = quitar la CA.
@@ -479,6 +511,7 @@ where
         let adaptadores: Vec<Box<dyn ldap3::adapters::Adapter<_, _>>> =
             vec![Box::new(ldap3::adapters::EntriesOnly::new()), Box::new(ldap3::adapters::PagedResults::new(500))];
         let mut flujo = ldap
+            .with_timeout(PLAZO_LDAP)
             .streaming_search_with(adaptadores, base_dn, Scope::Subtree, &filtro, atributos)
             .await
             .map_err(|e| DirectorySyncError::Ldap(e.to_string()))?;

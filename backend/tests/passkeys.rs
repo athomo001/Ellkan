@@ -37,6 +37,7 @@ async fn registrar_y_loguear_con_passkey_sin_prf_dos_veces() {
     let resp = entorno
         .cliente
         .post(format!("{}/auth/webauthn/register/options", entorno.base))
+        .json(&common::reautenticacion(&entorno, &usuario).await)
         .bearer_auth(sesion)
         .send()
         .await
@@ -109,6 +110,7 @@ async fn prf_wrapped_private_key_persiste_solo_cuando_el_cliente_lo_manda() {
     let resp = entorno
         .cliente
         .post(format!("{}/auth/webauthn/register/options", entorno.base))
+        .json(&common::reautenticacion(&entorno, &usuario).await)
         .bearer_auth(sesion)
         .send()
         .await
@@ -134,6 +136,7 @@ async fn prf_wrapped_private_key_persiste_solo_cuando_el_cliente_lo_manda() {
     let resp = entorno
         .cliente
         .post(format!("{}/auth/webauthn/register/options", entorno.base))
+        .json(&common::reautenticacion(&entorno, &usuario).await)
         .bearer_auth(sesion)
         .send()
         .await
@@ -204,6 +207,7 @@ async fn login_devuelve_prf_wrapped_private_key_sólo_si_la_passkey_lo_tiene() {
     let resp = entorno
         .cliente
         .post(format!("{}/auth/webauthn/register/options", entorno.base))
+        .json(&common::reautenticacion(&entorno, &usuario).await)
         .bearer_auth(sesion)
         .send()
         .await
@@ -263,6 +267,7 @@ async fn listar_y_revocar_passkeys_respeta_al_dueño() {
     let resp = entorno
         .cliente
         .post(format!("{}/auth/webauthn/register/options", entorno.base))
+        .json(&common::reautenticacion(&entorno, &usuario_a).await)
         .bearer_auth(sesion_a)
         .send()
         .await
@@ -333,4 +338,37 @@ async fn listar_y_revocar_passkeys_respeta_al_dueño() {
         .unwrap();
     let listado_a: Vec<Value> = resp.json().await.unwrap();
     assert!(listado_a.is_empty());
+}
+
+/// Cambiar la passphrase (o recuperarla) borra las passkeys.
+#[tokio::test]
+async fn reemplazar_la_clave_privada_borra_las_passkeys() {
+    use ellkan_backend::me::models::NuevaClavePrivada;
+    use ellkan_backend::me::repository::{ClavePrivadaRepository, PgPreferenciasRepository};
+
+    let entorno = common::levantar().await;
+    let usuario = common::registrar(&entorno, "passkey-cambio@test.ellkan").await;
+    sqlx::query("insert into passkeys (id, user_id, credential_id, passkey_data) values (gen_random_uuid(), $1, $2, '{}')")
+        .bind(usuario.user_id)
+        .bind(vec![1u8; 16])
+        .execute(&entorno.pool)
+        .await
+        .unwrap();
+    let nueva = NuevaClavePrivada {
+        encrypted_private_key_blob: vec![0; 80],
+        private_key_nonce: vec![0; 24],
+        kdf_salt: vec![0; 16],
+        auth_key: vec![0; 32],
+        kdf_params: ellkan_crypto::derivacion::ParametrosKdf::ACTUAL,
+    };
+    PgPreferenciasRepository { pool: entorno.pool.clone() }
+        .actualizar(usuario.user_id, &nueva)
+        .await
+        .unwrap();
+    let quedan: i64 = sqlx::query_scalar("select count(*) from passkeys where user_id = $1")
+        .bind(usuario.user_id)
+        .fetch_one(&entorno.pool)
+        .await
+        .unwrap();
+    assert_eq!(quedan, 0);
 }

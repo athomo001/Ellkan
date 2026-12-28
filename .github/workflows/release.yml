@@ -102,6 +102,12 @@ jobs:
             echo "seguir=$seguir"; echo "publicar=$publicar"; } >> "$GITHUB_OUTPUT"
           echo "Versión $numero → $tag (canal $canal, notas «$seccion», publicar=$publicar)"
 
+  # Las mismas pruebas del CI. Nada que salga del repo (imagen en GHCR, firma
+  # en addons.mozilla.org, Release) ocurre si fallan.
+  ci:
+    name: Pruebas
+    uses: ./.github/workflows/ci.yml
+
   windows:
     if: needs.version.outputs.seguir == 'true'
     name: Windows (MSI + portable)
@@ -314,27 +320,28 @@ jobs:
       # La extensión viaja dentro del ejecutable (build.rs la embebe).
       - name: Preparar la extensión embebida
         run: node app-escritorio/scripts/preparar-extension.mjs
-      # Con el secreto, Tauri arma además `Ellkan.app.tar.gz` + `.sig` para el
-      # actualizador (F-53): en macOS nadie retoca el paquete después, así que
-      # la firma de Tauri vale tal cual.
+      # La clave del actualizador no entra al build (scripts y dependencias
+      # podrían leerla): se firma en un paso aparte.
       - name: Compilar y empaquetar (.app + .dmg)
         working-directory: app-escritorio/src-tauri
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          extra=()
-          [ "$FIRMAR_ACTUALIZADOR" = "true" ] && extra=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
-          node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build --bundles app,dmg "${extra[@]}"
+        run: node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build --bundles app,dmg
       - name: Juntar artefactos
         run: |
           mkdir -p salida
           cp -v target/release/bundle/dmg/*.dmg "salida/Ellkan_${VERSION}_aarch64.dmg"
           ditto -c -k --keepParent target/release/bundle/macos/Ellkan.app "salida/Ellkan_${VERSION}_aarch64.app.zip"
-          if [ -f target/release/bundle/macos/Ellkan.app.tar.gz.sig ]; then
-            cp -v target/release/bundle/macos/Ellkan.app.tar.gz "salida/Ellkan_${VERSION}_aarch64.app.tar.gz"
-            cp -v target/release/bundle/macos/Ellkan.app.tar.gz.sig "salida/Ellkan_${VERSION}_aarch64.app.tar.gz.sig"
-          fi
+      # F-53: paquete del actualizador, mismo formato que arma Tauri (un tar.gz
+      # con `Ellkan.app` en la raíz). COPYFILE_DISABLE evita los archivos `._*`.
+      - name: Firmar para el actualizador
+        if: env.FIRMAR_ACTUALIZADOR == 'true'
+        env:
+          COPYFILE_DISABLE: "1"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          paquete="salida/Ellkan_${VERSION}_aarch64.app.tar.gz"
+          tar -czf "$paquete" -C target/release/bundle/macos Ellkan.app
+          node frontend/node_modules/@tauri-apps/cli/tauri.js signer sign "$PWD/$paquete"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
@@ -409,12 +416,12 @@ jobs:
   extension:
     if: needs.version.outputs.seguir == 'true'
     name: Extensión (Chromium + Firefox)
-    needs: version
+    needs: [version, ci]
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.version.outputs.numero }}
-      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
-      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+      # Sólo si existen los secretos; las credenciales van únicamente al paso de firma.
+      FIRMAR_XPI: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain (rust-toolchain.toml)
@@ -452,10 +459,15 @@ jobs:
         run: |
           cd salida
           for f in ellkan-*.zip ellkan-*.xpi; do mv -v "$f" "${f%.*}-${VERSION}.${f##*.}"; done
+      - name: Build para firmar
+        if: needs.version.outputs.canal == 'main' && env.FIRMAR_XPI == 'true'
+        run: pnpm -C extension build:firefox
       - name: Firmar el .xpi en addons.mozilla.org
-        if: needs.version.outputs.canal == 'main' && env.AMO_JWT_ISSUER != '' && env.AMO_JWT_SECRET != ''
+        if: needs.version.outputs.canal == 'main' && env.FIRMAR_XPI == 'true'
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
-          pnpm -C extension build:firefox
           npx --yes web-ext@10.8.0 sign --source-dir extension/dist --channel unlisted \
             --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --artifacts-dir firmado
           firmado=$(ls firmado/*.xpi)
@@ -469,7 +481,7 @@ jobs:
   docker:
     if: needs.version.outputs.seguir == 'true'
     name: Imagen Docker (GHCR)
-    needs: version
+    needs: [version, ci]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -524,10 +536,10 @@ jobs:
 
   publicar:
     name: Publicar la Release
-    needs: [version, windows, linux, flatpak, macos, safari, extension, docker]
+    needs: [version, ci, windows, linux, flatpak, macos, safari, extension, docker]
     # El Flatpak es opcional: si falla, la Release sale igual sin él.
     if: >-
-      !cancelled() && needs.version.outputs.publicar == 'true' &&
+      !cancelled() && needs.version.outputs.publicar == 'true' && needs.ci.result == 'success' &&
       needs.windows.result == 'success' && needs.linux.result == 'success' &&
       needs.macos.result == 'success' && needs.safari.result == 'success' &&
       needs.extension.result == 'success' && needs.docker.result == 'success'
