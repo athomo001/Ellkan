@@ -126,6 +126,9 @@ async fn leer_secreto_no_genera_ninguna_entrada() {
     // Espera a que la creación del recurso quede auditada (para no confundir
     // "todavía no llegó" con "leer no generó nada").
     let query_actor = format!("actor_user_id={}&limit=200", admin.user_id);
+    // El login ya deja entradas propias: hay que esperar la del recurso en concreto.
+    let creado = esperar_items(&entorno, sesion_admin, &format!("event_type=resource.created&{query_actor}"), 1).await;
+    assert_eq!(creado.len(), 1, "la creación del recurso no quedó auditada: {creado:?}");
     let antes = esperar_items(&entorno, sesion_admin, &query_actor, 1).await;
 
     for _ in 0..3 {
