@@ -255,6 +255,7 @@ jobs:
         run: |
           $env:APPDATA = "$env:RUNNER_TEMP\e2e-datos"
           $env:ELLKAN_CONFIG_DIR = "$env:RUNNER_TEMP\e2e-config"
+          $env:ELLKAN_WEBVIEW_SIN_ARGUMENTOS = '1'
           New-Item -ItemType Directory -Force $env:APPDATA, $env:ELLKAN_CONFIG_DIR | Out-Null
           $driver = Start-Process tauri-driver -ArgumentList '--native-driver', "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" -PassThru -NoNewWindow
           Start-Sleep 3

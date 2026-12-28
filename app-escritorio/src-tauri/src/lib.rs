@@ -1316,8 +1316,10 @@ pub fn run() {
   // argumentos distintos a la primera. Se repiten los `--disable-features`
   // que Tauri pone por defecto, porque esta variable los reemplaza.
   // `ELLKAN_WEBVIEW_GPU=1` deja la GPU activa por si en algún equipo se ve peor.
+  // `ELLKAN_WEBVIEW_SIN_ARGUMENTOS=1` no toca la variable: la usa la prueba de
+  // punta a punta, donde msedgedriver necesita pasar sus propios argumentos.
   #[cfg(windows)]
-  if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+  if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() && std::env::var_os("ELLKAN_WEBVIEW_SIN_ARGUMENTOS").is_none() {
     let mut args = String::from(
       "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,SpareRendererForSitePerProcess,BackForwardCache \
        --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-domain-reliability \
