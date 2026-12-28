@@ -585,12 +585,12 @@ jobs:
   publicar:
     name: Publicar la Release
     needs: [version, ci, windows, linux, probar-linux, flatpak, macos, safari, extension, docker]
-    # El Flatpak es opcional: si falla, la Release sale igual sin él.
+    # Flatpak, macOS y Safari son opcionales: si fallan (p. ej. GitHub no asigna
+    # runner de macOS), la Release sale igual sin sus archivos.
     if: >-
       !cancelled() && needs.version.outputs.publicar == 'true' && needs.ci.result == 'success' &&
       needs.windows.result == 'success' && needs.linux.result == 'success' &&
       needs.probar-linux.result == 'success' &&
-      needs.macos.result == 'success' && needs.safari.result == 'success' &&
       needs.extension.result == 'success' && needs.docker.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
