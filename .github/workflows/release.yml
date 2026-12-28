@@ -13,6 +13,7 @@
 # versión nueva: `node .github/scripts/fijar-version.mjs X.Y.Z` + CHANGELOG).
 # Se compila y publica:
 #   - Windows: MSI + ZIP portable (`build-windows.ps1`, el mismo script local)
+#     y un MSIX sin firmar, experimental y opcional (`windows/msix/`)
 #   - Linux:   AppImage + .deb + .rpm (`build-linux.sh`)
 #   - Flatpak: reempaquetado del .deb (#70); opcional, no frena la Release
 #   - macOS:   .dmg + .app (Apple Silicon) y la extensión de Safari, sin
@@ -178,6 +179,16 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node frontend/node_modules/@tauri-apps/cli/tauri.js signer sign "salida/Ellkan_$($env:VERSION)_x64_es-ES.msi"
+      - name: Probar el MSI y el portable
+        run: ./.github/scripts/probar-msi.ps1 -Carpeta salida
+      # MSIX sin firmar, experimental: si falla, la Release sale sin él.
+      - name: MSIX
+        continue-on-error: true
+        run: |
+          $msix = "salida/Ellkan_$($env:VERSION)_x64.msix"
+          ./app-escritorio/windows/msix/crear-msix.ps1 -Zip "salida/Ellkan_$($env:VERSION)_x64_portable.zip" -Version $env:VERSION -Destino $msix
+          try { ./app-escritorio/windows/msix/probar-msix.ps1 -Paquete $msix }
+          catch { Remove-Item $msix; throw }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -188,7 +199,9 @@ jobs:
     if: needs.version.outputs.seguir == 'true'
     name: Linux (AppImage + .deb + .rpm)
     needs: version
-    runs-on: ubuntu-24.04
+    # La base más vieja soportada: compilar acá evita depender de símbolos
+    # de una glibc más nueva que la de Ubuntu 22.04.
+    runs-on: ubuntu-22.04
     env:
       VERSION: ${{ needs.version.outputs.numero }}
       # Sólo si existe el secreto; la clave en sí va únicamente al paso de firma.
@@ -212,6 +225,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            frontend/pnpm-lock.yaml
+            extension/pnpm-lock.yaml
       - name: Fijar la versión
         run: node .github/scripts/fijar-version.mjs "$VERSION"
       - name: CLI
@@ -242,6 +259,33 @@ jobs:
           name: linux
           path: salida/*
           if-no-files-found: error
+
+  # Cada paquete se instala y arranca en una distribución limpia antes de publicar.
+  probar-linux:
+    if: needs.version.outputs.seguir == 'true'
+    name: Probar ${{ matrix.formato }} en ${{ matrix.imagen }}
+    needs: [version, linux]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { imagen: 'ubuntu:22.04', formato: deb }
+          - { imagen: 'debian:12', formato: deb }
+          - { imagen: 'ubuntu:24.04', formato: deb }
+          - { imagen: 'fedora:42', formato: rpm }
+          - { imagen: 'ubuntu:22.04', formato: AppImage }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: linux
+      - name: Instalar y arrancar
+        run: |
+          paquete=$(ls linux/*."${{ matrix.formato }}")
+          docker run --rm -v "$PWD:/repo:ro" "${{ matrix.imagen }}" \
+            bash -c "cp '/repo/$paquete' /tmp/ && bash /repo/.github/scripts/probar-paquete.sh '/tmp/$(basename "$paquete")'"
 
   # Pendiente #70: Flatpak a partir del .deb del job de Linux (mismo binario).
   flatpak:
@@ -536,16 +580,20 @@ jobs:
 
   publicar:
     name: Publicar la Release
-    needs: [version, ci, windows, linux, flatpak, macos, safari, extension, docker]
+    needs: [version, ci, windows, linux, probar-linux, flatpak, macos, safari, extension, docker]
     # El Flatpak es opcional: si falla, la Release sale igual sin él.
     if: >-
       !cancelled() && needs.version.outputs.publicar == 'true' && needs.ci.result == 'success' &&
       needs.windows.result == 'success' && needs.linux.result == 'success' &&
+      needs.probar-linux.result == 'success' &&
       needs.macos.result == 'success' && needs.safari.result == 'success' &&
       needs.extension.result == 'success' && needs.docker.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Procedencia firmada de los archivos (`gh attestation verify`).
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.version.outputs.tag }}
@@ -569,6 +617,10 @@ jobs:
           node .github/scripts/latest-json.mjs artefactos "$NUMERO" "https://github.com/$REPO/releases/download/$TAG" "$SECCION"
       - name: Sumas SHA-256
         run: cd artefactos && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Procedencia firmada de los archivos
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artefactos/*
       # Las notas (.github/release-notas.md) separan lo que trae la Release
       # (app de escritorio + extensión, uso personal) del servidor para
       # equipos (imagen Docker, que no incluye la app de escritorio). Abajo

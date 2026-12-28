@@ -39,23 +39,23 @@ impl Identificado {
 
 /// Id falso estable para un identificador sin cuenta, con forma de UUIDv7 y
 /// una fecha dentro del período en que esta instancia tiene cuentas
-/// (`desde_ms` = la primera). La semana se elige por puntaje (rendezvous): al
-/// pasar el tiempo la elegida casi nunca cambia, y cada vez menos.
+/// (`desde_ms` = la primera). El día se elige por puntaje (rendezvous): al
+/// pasar el tiempo el elegido casi nunca cambia, y cada vez menos. Nada
+/// depende de la hora exacta: dos pedidos seguidos dan el mismo id.
 fn id_falso(secrets_key: &ClaveSecreta32, identificador: &str, desde_ms: u64, ahora_ms: u64) -> Uuid {
     use secrecy::ExposeSecret;
     use sha2::{Digest, Sha256};
-    const SEMANA_MS: u64 = 7 * 24 * 3_600_000;
+    const DIA_MS: u64 = 24 * 3_600_000;
     let mut info = b"ellkan:v1:id-falso:".to_vec();
     info.extend_from_slice(identificador.trim().to_lowercase().as_bytes());
     let bloque = ellkan_crypto::derivacion::derivar_clave_desde_secreto(secrets_key.expose_secret(), &info);
     let b = bloque.expose_secret();
-    let antiguedad = ahora_ms.saturating_sub(desde_ms);
-    // Sólo semanas completas, así la fecha nunca queda en el futuro.
-    let semana = (0..antiguedad / SEMANA_MS)
-        .max_by_key(|s| Sha256::new().chain_update(b).chain_update(s.to_be_bytes()).finalize().to_vec())
-        .unwrap_or(0);
-    let tramo = antiguedad.clamp(1, SEMANA_MS);
-    let ms = desde_ms + semana * SEMANA_MS + u64::from_be_bytes(b[..8].try_into().expect("8 bytes")) % tramo;
+    // Sólo días completos, así la fecha no queda en el futuro. El primer día
+    // todos caen en el segundo en que nació la primera cuenta.
+    let dias = ahora_ms.saturating_sub(desde_ms) / DIA_MS;
+    let dia = (0..dias).max_by_key(|d| Sha256::new().chain_update(b).chain_update(d.to_be_bytes()).finalize().to_vec());
+    let azar = u64::from_be_bytes(b[..8].try_into().expect("8 bytes"));
+    let ms = desde_ms + dia.map_or(azar % 1000, |d| d * DIA_MS + azar % DIA_MS);
     let mut aleatorio = [0u8; 10];
     aleatorio.copy_from_slice(&b[8..18]);
     uuid::Builder::from_unix_timestamp_millis(ms, &aleatorio).into_uuid()
@@ -118,5 +118,7 @@ mod tests {
             assert!((desde / 1000..=ahora / 1000).contains(&segundos), "fecha entre la primera cuenta y hoy");
         }
         assert_eq!(a.get_version_num(), 7);
+        // Instancia recién instalada: no puede cambiar de un pedido a otro.
+        assert_eq!(id_falso(&clave, "a", desde, desde + 5_000), id_falso(&clave, "a", desde, desde + 9_000));
     }
 }

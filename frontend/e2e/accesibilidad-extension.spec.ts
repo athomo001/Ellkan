@@ -231,7 +231,8 @@ test.describe('extensión', () => {
 				{ id: 'r-1', nombre: 'Correo corporativo', usuario: 'ana.perez', uri: PAGINA_LOGIN },
 				{ id: 'r-3', nombre: 'Correo (cuenta de soporte)', usuario: 'soporte', uri: PAGINA_LOGIN }
 			],
-			VAULT_REVELAR_SECRETO: { password: 'Tr0mb0n-azul-17' }
+			VAULT_REVELAR_SECRETO: { password: 'Tr0mb0n-azul-17' },
+			VAULT_PUEDE_CREAR: true
 		});
 		await servirExtension(page);
 		await page.goto(PAGINA_LOGIN);

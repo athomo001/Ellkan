@@ -6,6 +6,14 @@ Registro de cambios de Ellkan. Formato basado en [Keep a Changelog](https://keep
 
 ## [Sin publicar]
 
+### Instaladores de Windows y Linux
+
+- Linux se compila sobre Ubuntu 22.04: el AppImage vuelve a arrancar ahí (exigía una glibc más nueva).
+- Antes de publicar, el MSI, el `.deb`, el `.rpm` y el AppImage se instalan y arrancan en una máquina limpia.
+- El ZIP portable incluye la licencia y los avisos de terceros; los paquetes de Linux tienen descripción.
+- Las descargas llevan procedencia firmada (`gh attestation verify`).
+- Paquete MSIX sin firmar para Windows 11 (experimental), con su [manual de instalación](manual/instalacion.md). No se actualiza solo.
+
 ### Correcciones de la revisión general
 
 **Antes de actualizar:**

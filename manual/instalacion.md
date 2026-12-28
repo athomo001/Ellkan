@@ -2,6 +2,25 @@
 
 ## Modos de instalación
 
+### App de escritorio con MSIX (Windows 11)
+
+Experimental. Es la app de escritorio, no el servidor. El paquete `Ellkan_X.Y.Z_x64.msix` de la [Release](https://github.com/athomo001/Ellkan/releases) no está firmado, así que Windows no lo instala con doble clic: hace falta PowerShell **como administrador** (Inicio → escribir `powershell` → *Ejecutar como administrador*).
+
+1. Comprueba la descarga; el resultado tiene que coincidir con la línea del archivo en `SHA256SUMS.txt`:
+
+   ```powershell
+   cd $env:USERPROFILE\Downloads
+   Get-FileHash .\Ellkan_X.Y.Z_x64.msix
+   ```
+
+2. Instálalo:
+
+   ```powershell
+   Add-AppxPackage -Path .\Ellkan_X.Y.Z_x64.msix -AllowUnsigned
+   ```
+
+Para actualizar, descarga el paquete nuevo y repite el comando: esta instalación no se actualiza sola. Para quitarlo: `Get-AppxPackage Ellkan | Remove-AppxPackage`. La bóveda queda en tu perfil, la misma que usa la instalación MSI; no instales las dos a la vez.
+
 ### Docker Compose (oficial, recomendado)
 
 Ver [README.md](../README.md#instalación-rápida) para el paso a paso completo. Un solo comando (`docker compose up -d`) levanta `ellkan` (backend + frontend servidos del mismo binario) y `ellkan-db` (Postgres 18). Las migraciones corren automáticamente al arrancar — no hay paso manual de `migrate`.

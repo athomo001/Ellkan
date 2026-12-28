@@ -3,9 +3,6 @@
     "targets": [
       "msi"
     ],
-    "publisher": "Athan Espinoza",
-    "shortDescription": "Gestor de contraseñas local y cifrado",
-    "category": "Utility",
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
