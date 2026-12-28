@@ -1,0 +1,94 @@
+name: diag-e2e (temporal)
+on:
+  push:
+    branches: [fix/e2e-windows]
+permissions:
+  contents: read
+env:
+  SQLX_OFFLINE: "true"
+jobs:
+  diag:
+    runs-on: windows-2025
+    strategy:
+      matrix:
+        so: [windows]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        if: matrix.so == 'linux'
+        with:
+          tool: wasm-pack@0.15.0,tauri-driver@2.2.0
+      # La acción de arriba no arranca su bash en la máquina Windows de GitHub
+      # (actions/partner-runner-images#169): ahí se compilan.
+      - name: wasm-pack y tauri-driver (Windows)
+        if: matrix.so == 'windows'
+        run: |
+          cargo install --locked wasm-pack@0.15.0
+          cargo install --locked tauri-driver@2.2.0
+      - name: Librerías de sistema (Linux)
+        if: matrix.so == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev webkit2gtk-driver xvfb dbus-x11
+      - name: Herramientas de wasm-pack
+        shell: bash
+        run: bash .github/scripts/herramientas-wasm.sh "$RUNNER_TEMP/binaryen"
+      - name: Bindings WASM de ellkan-crypto
+        run: wasm-pack build --target web --out-dir ../../frontend/src/lib/wasm crates/ellkan-crypto
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            frontend/pnpm-lock.yaml
+            extension/pnpm-lock.yaml
+      - name: Dependencias
+        run: |
+          pnpm -C frontend install --frozen-lockfile
+          pnpm -C extension install --frozen-lockfile
+          pnpm -C frontend exec svelte-kit sync
+      - name: Compilar la app (debug, sin instalador)
+        shell: bash
+        run: |
+          node app-escritorio/scripts/preparar-extension.mjs
+          cd app-escritorio/src-tauri
+          node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
+      # El driver de Edge tiene que ser de la MISMA versión que WebView2.
+      - name: msedgedriver (Windows)
+        if: matrix.so == 'windows'
+        shell: pwsh
+        run: |
+          $v = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
+          Write-Host "WebView2 $v"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\edgedriver.zip"
+          Expand-Archive "$env:RUNNER_TEMP\edgedriver.zip" "$env:RUNNER_TEMP\edgedriver" -Force
+      - name: Diagnóstico del driver
+        shell: pwsh
+        run: |
+          $env:APPDATA = "$env:RUNNER_TEMP\e2e-datos"
+          $env:ELLKAN_CONFIG_DIR = "$env:RUNNER_TEMP\e2e-config"
+          New-Item -ItemType Directory -Force $env:APPDATA, $env:ELLKAN_CONFIG_DIR | Out-Null
+          $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator')
+          Write-Host "== admin: $admin"
+          $app = "$PWD\target\debug\ellkan-desktop.exe"
+          $d = Start-Process "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" -ArgumentList '--port=9515', '--verbose', "--log-path=$env:RUNNER_TEMP\driver.log" -PassThru -NoNewWindow
+          Start-Sleep 3
+          $cuerpo = @{ capabilities = @{ alwaysMatch = @{ browserName = 'webview2'; 'ms:edgeOptions' = @{ binary = $app; args = @(); webviewOptions = @{} } } } } | ConvertTo-Json -Depth 8
+          $j = Start-Job { param($c) try { (Invoke-WebRequest http://127.0.0.1:9515/session -Method Post -Body $c -ContentType 'application/json' -TimeoutSec 90).Content } catch { "$($_.ErrorDetails.Message)" } } -ArgumentList $cuerpo
+          Start-Sleep 20
+          Write-Host '== procesos'
+          Get-CimInstance Win32_Process -Filter "Name='ellkan-desktop.exe' or Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.CommandLine }
+          Write-Host '== DevToolsActivePort'
+          Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:RUNNER_TEMP -Recurse -Force -Filter DevToolsActivePort -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) -> $((Get-Content $_) -join ' ')" }
+          Write-Host '== respuesta'
+          $r = "$($j | Wait-Job | Receive-Job)"; Write-Host $r.Substring(0, [Math]::Min(300, $r.Length))
+          Write-Host '== log del driver'
+          Get-Content "$env:RUNNER_TEMP\driver.log" | Select-Object -First 80
+          Stop-Process $d -Force -ErrorAction SilentlyContinue
