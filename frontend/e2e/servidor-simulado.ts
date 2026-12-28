@@ -136,6 +136,7 @@ export class ServidorSimulado {
 					info_app: { version: '1.5.0', binario_unix: 1795000000, ruta: 'C:\\Program Files\\Ellkan\\ellkan.exe' },
 					al_cerrar_configurado: 'preguntar',
 					hay_windows_terminal: true,
+					terminales_instaladas: [],
 					sistema_estado: {
 						soportado: true,
 						autostart: false,
@@ -156,7 +157,11 @@ export class ServidorSimulado {
 				let siguiente = 1;
 				Object.defineProperty(window, '__TAURI_INTERNALS__', {
 					value: {
-						invoke: async (cmd: string) => (cmd === 'plugin:event|listen' ? siguiente++ : (comandos[cmd] ?? null)),
+						invoke: async (cmd: string) => {
+							// Sin proceso nativo que guarde las claves: la app usa el llavero del WASM.
+							if (cmd === 'llavero_cargar') throw new Error('sin llavero nativo en el simulador');
+							return cmd === 'plugin:event|listen' ? siguiente++ : (comandos[cmd] ?? null);
+						},
 						transformCallback: () => siguiente++,
 						unregisterCallback: () => {},
 						convertFileSrc: (ruta: string) => ruta
@@ -332,6 +337,7 @@ export class ServidorSimulado {
 			[/^GET \/admin\/users$/, () => ({ items: usuarios, next_cursor: null })],
 			[/^GET \/admin\/users\/[^/]+$/, () => usuarios[0]],
 			[/^GET \/groups$/, () => grupos],
+			[/^GET \/groups\/pending-members$/, () => []],
 			[/^GET \/groups\/[^/]+$/, () => grupos[0]],
 			[
 				/^GET \/admin\/roles$/,

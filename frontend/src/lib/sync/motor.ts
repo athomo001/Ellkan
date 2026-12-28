@@ -248,11 +248,9 @@ function aad(resourceId: string, createdBy: string): Uint8Array {
 async function copiarComoConflicto(resourceId: string): Promise<string | null> {
 	const wasm = await cargarCrypto();
 	const claves = get(clavesDesbloqueadas);
-	// Sin claves desbloqueadas no hay forma de leer la metadata local para
-	// renombrarla — no se pierde el dato (sigue tal cual en `resources`),
-	// sólo este intento puntual de preservarlo aparte; un sync posterior
-	// con la bóveda desbloqueada lo vuelve a intentar.
-	if (!claves) return null;
+	// Sin claves no se puede preservar la edición local: se corta el sync (sin
+	// avanzar el cursor ni tocar la cola) en vez de pisarla.
+	if (!claves) throw new Error('La bóveda se bloqueó durante la sincronización.');
 
 	const recurso = await ignorarAusente(
 		api.get<{ id: string; resource_type_slug: string; metadata_ciphertext_b64: string; metadata_nonce_b64: string; created_by: string | null }>(
@@ -394,20 +392,24 @@ async function sincronizarAhoraInterno(): Promise<ResultadoSync> {
 	// que cambió en los dos lados pasa por la detección de conflictos de abajo
 	// en vez de pisar la versión del servidor.
 	await recogerCambiosDeExtension(email);
-	const enCola = obtenerPendientes(email);
+	// La cola se relee por recurso: se puede editar mientras el sync corre.
+	let reintentarBajada = false;
 
 	const totalBajada = resultado.resources.length;
 	for (const [i, item] of resultado.resources.entries()) {
 		if (totalBajada >= UMBRAL_PROGRESO) progresoSync.set({ fase: 'bajando', hechos: i, total: totalBajada });
 		if (item.deleted) {
 			// Borrado allá pero editado acá sin llegar a subirse: la edición
-			// local se guarda aparte antes de borrar, para no perderla.
-			if (enCola[item.id] === 'subir') {
+			// local se guarda aparte antes de borrar, para no perderla. No con un
+			// recurso de otra persona o del equipo: «borrado» también significa
+			// que se perdió el acceso, y la copia lo conservaría.
+			if (obtenerPendientes(email)[item.id] === 'subir' && !esAdaptado(email, item.id)) {
 				await preservarVersionLocal(email, item.id);
 				stats.recursosEnConflicto++;
 			}
 			quitarPendiente(email, item.id);
-			await ignorarAusente(api.delete(`/resources/${item.id}`));
+			// Purga y no borrado: el cifrado no puede quedar en la base local.
+			await ignorarAusente(api.delete(`/resources/${item.id}/purge`));
 			olvidarSecretoEnMemoria(item.id);
 			stats.recursosBorrados++;
 			continue;
@@ -429,6 +431,10 @@ async function sincronizarAhoraInterno(): Promise<ResultadoSync> {
 			const adaptado = await adaptarRecurso(recursoServidor, claves, userIdLocal, clavesMetadata, !soloMetadata).catch(() => null);
 			if (!adaptado) {
 				stats.recursosOmitidos++;
+				// Puede ser pasajero (no llegaron las claves del equipo): el cursor
+				// no avanza, para que vuelva a bajar. En los modos sin réplica un
+				// recurso ajeno se omite siempre y no cuenta.
+				if (!soloMetadata || item.created_by === userIdLocal) reintentarBajada = true;
 				continue;
 			}
 			cuerpo = adaptado;
@@ -449,7 +455,7 @@ async function sincronizarAhoraInterno(): Promise<ResultadoSync> {
 			// cambio sin subir, gana el local (queda en la cola); si no, el del
 			// servidor (alguien lo cambió en la web).
 			if (item.resource_type_slug && item.resource_type_slug !== local.resource_type_slug) {
-				if (enCola[item.id] === 'subir') continue;
+				if (obtenerPendientes(email)[item.id] === 'subir') continue;
 				await aplicarTipoLocal(item.id, item.resource_type_slug);
 				stats.recursosNuevosOActualizados++;
 			}
@@ -464,7 +470,7 @@ async function sincronizarAhoraInterno(): Promise<ResultadoSync> {
 		// en el escritorio con el push cortado por 429 volvían a bajar, el
 		// borrado pendiente se descartaba y la recreación chocaba con la fila
 		// borrada ("error interno"). El borrado lo sube `subirPendientes` al final.
-		if (enCola[item.id] === 'borrar') continue;
+		if (obtenerPendientes(email)[item.id] === 'borrar') continue;
 
 		if (!local) {
 			try {
@@ -506,7 +512,7 @@ async function sincronizarAhoraInterno(): Promise<ResultadoSync> {
 			// cualquier edición hecha después en la web se tomaba como conflicto
 			// y aparecían copias «(conflicto …)» sin que nadie hubiera tocado
 			// nada en la app (bug real 2026-10-18).
-			if (enCola[item.id] === 'subir') {
+			if (obtenerPendientes(email)[item.id] === 'subir') {
 				await preservarVersionLocal(email, item.id);
 				stats.recursosEnConflicto++;
 			}
@@ -591,7 +597,7 @@ async function sincronizarAhoraInterno(): Promise<ResultadoSync> {
 		}
 	}
 
-	guardarCursor(email, resultado.cursor);
+	if (!reintentarBajada) guardarCursor(email, resultado.cursor);
 
 	// Una vez por sesión: lo que la app tiene más nuevo que el servidor y que
 	// ningún aviso puso en la cola (ver `reconciliarUnaVez`).

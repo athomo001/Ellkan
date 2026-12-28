@@ -211,6 +211,12 @@ async fn login_posterior_con_totp_ya_confirmado_queda_pendiente_de_verificar() {
         .unwrap();
     assert_eq!(resp.status(), 200, "el código correcto debería completar la sesión parcial");
     assert!(puede_operar(&entorno, sesion_b).await);
+
+    // Reemplazar el TOTP confirmado exige el código actual, también con sesión completa.
+    let setup = || entorno.cliente.post(format!("{}/me/mfa/totp/setup", entorno.base)).bearer_auth(sesion_b);
+    assert_eq!(setup().send().await.unwrap().status(), 400, "sin código no se reemplaza");
+    let malo = generar_codigo_actual(b"otro-secreto-cualquiera-");
+    assert_eq!(setup().json(&json!({ "current_code": malo.to_string() })).send().await.unwrap().status(), 403);
 }
 
 /// QA-01: con un TOTP ya confirmado, la sesión "pendiente de verificar" no

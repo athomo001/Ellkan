@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        select v.resource_id from resource_revocations v\n        where v.user_id = $1 and v.revoked_at > $2\n          and not exists (\n              select 1 from permissions p\n              join resources r on r.id = p.subject_id and r.deleted_at is null\n              where p.subject_type = 'resource' and p.subject_id = v.resource_id\n                and ((p.grantee_type = 'user' and p.grantee_id = $1)\n                  or (p.grantee_type = 'group' and p.grantee_id in (\n                      select gm.group_id from group_members gm where gm.user_id = $1\n                  )))\n          )\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "resource_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "resource_revocations",
+            "name": "resource_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2aadbfb9fd049075379a4e439bb9cd55a77a232ba9166e206b6e347103a34f2b"
+}

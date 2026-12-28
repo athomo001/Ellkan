@@ -118,6 +118,12 @@ fn header_estatico(nombre: &'static str, valor: &'static str) -> SetResponseHead
     SetResponseHeaderLayer::overriding(HeaderName::from_static(nombre), HeaderValue::from_static(valor))
 }
 
+/// Si la ruta lleva un token (reset por kit, enlaces), al log va la plantilla:
+/// el token sirve para operar sobre la cuenta.
+fn ruta_para_log<'a>(plantilla: Option<&'a str>, ruta: &'a str) -> &'a str {
+    plantilla.filter(|p| p.contains("{token}")).unwrap_or(ruta)
+}
+
 /// Respuesta del limitador por IP. Antes era el texto plano por defecto de
 /// `tower_governor` ("Too Many Requests! Wait for 0s"): los clientes hacían
 /// `JSON.parse` sobre eso y mostraban un error genérico, y no quedaba nada en
@@ -522,6 +528,7 @@ pub fn construir_router(estado: AppState) -> Router {
     let por_ip = estado.limitador_por_ip.clone();
     let por_usuario = estado.limitador_por_usuario.clone();
     let por_auth_key = estado.limitador_auth_key.clone();
+    let por_auth_key_total = estado.limitador_auth_key_total.clone();
     tokio::spawn(async move {
         let mut intervalo = tokio::time::interval(Duration::from_secs(60));
         loop {
@@ -529,6 +536,7 @@ pub fn construir_router(estado: AppState) -> Router {
             por_ip.retain_recent();
             por_usuario.retain_recent();
             por_auth_key.retain_recent();
+            por_auth_key_total.retain_recent();
         }
     });
 
@@ -751,7 +759,8 @@ pub fn construir_router(estado: AppState) -> Router {
         .route("/", get(folders::handlers::listar).post(folders::handlers::crear))
         .route("/{id}", delete(folders::handlers::eliminar))
         .route("/{id}/move", put(folders::handlers::mover))
-        .route("/{id}/share", post(folders::handlers::compartir));
+        .route("/{id}/share", post(folders::handlers::compartir))
+        .route("/{id}/share/{grantee_type}/{grantee_id}", delete(folders::handlers::descompartir));
 
     let admin_password_policy_router =
         Router::new().route("/", get(password_policy::handlers::politica).put(password_policy::handlers::actualizar_politica));
@@ -911,10 +920,17 @@ pub fn construir_router(estado: AppState) -> Router {
 
     let scim_users_router = Router::new()
         .route("/", get(scim::handlers::listar_usuarios).post(scim::handlers::crear_usuario))
-        .route("/{id}", get(scim::handlers::obtener_usuario).patch(scim::handlers::patch_usuario));
+        .route(
+            "/{id}",
+            get(scim::handlers::obtener_usuario)
+                .patch(scim::handlers::patch_usuario)
+                .put(scim::handlers::reemplazar_usuario)
+                .delete(scim::handlers::eliminar_usuario),
+        );
 
     let admin_directory_sync_router = Router::new()
         .route("/config", get(directory_sync::handlers::config).put(directory_sync::handlers::actualizar_config))
+        .route("/test", post(directory_sync::handlers::probar))
         .route("/dry-run", post(directory_sync::handlers::dry_run))
         .route("/apply", post(directory_sync::handlers::aplicar));
 
@@ -937,6 +953,10 @@ pub fn construir_router(estado: AppState) -> Router {
     // externo" y qué método(s), mismo patrón que `/export-policy` vs
     // `/admin/export-policy`.
     let external_share_policy_router = Router::new().route("/", get(external_shares::handlers::politica));
+
+    let admin_external_shares_router = Router::new()
+        .route("/", get(external_shares::handlers::listar_admin))
+        .route("/{id}", delete(external_shares::handlers::revocar_admin));
 
     // F-26: `GET /{id}` es el único endpoint sin sesión de toda la API —
     // necesita su propio rate limit por IP, más estricto que el general
@@ -1015,6 +1035,7 @@ pub fn construir_router(estado: AppState) -> Router {
         .nest("/me/emergency-access", me_emergency_access_router)
         // QA-31: vincular el SSO de la organización a la cuenta propia.
         .route("/me/sso/link", post(sso::handlers::vincular))
+        .route("/me/sso/unlink", post(sso::handlers::desvincular))
         .nest("/admin/emergency-access-policy", admin_emergency_access_policy_router)
         .nest("/admin/sso-config", admin_sso_config_router)
         .nest("/admin/scim-tokens", admin_scim_tokens_router)
@@ -1035,6 +1056,7 @@ pub fn construir_router(estado: AppState) -> Router {
         .nest("/admin/external-share-policy", admin_external_share_policy_router)
         .nest("/external-share-policy", external_share_policy_router)
         .nest("/external-shares", external_shares_router)
+        .nest("/admin/external-shares", admin_external_shares_router)
         .nest("/export-policy", export_policy_router)
         .nest("/admin/export-policy", admin_export_policy_router)
         .nest("/export-events", export_events_router)
@@ -1067,6 +1089,7 @@ pub fn construir_router(estado: AppState) -> Router {
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(|req: &axum::http::Request<_>| {
+                    let plantilla = req.extensions().get::<axum::extract::MatchedPath>().map(|m| m.as_str());
                     // Sólo método + ruta (sin query string) — nunca headers ni
                     // body. `actor_id` se completa después, si la ruta exige
                     // sesión, en `AuthenticatedUser::from_request_parts`.
@@ -1075,7 +1098,7 @@ pub fn construir_router(estado: AppState) -> Router {
                     tracing::info_span!(
                         "http_request",
                         method = %req.method(),
-                        path = %req.uri().path(),
+                        path = %ruta_para_log(plantilla, req.uri().path()),
                         ip = Empty,
                         status = Empty,
                         actor_id = Empty,
@@ -1104,4 +1127,15 @@ pub fn construir_router(estado: AppState) -> Router {
         .with_state(estado);
 
     capa_headers_seguridad(router).layer(capa_cors())
+}
+
+#[cfg(test)]
+mod tests_ruta_para_log {
+    #[test]
+    fn el_token_no_llega_al_log() {
+        let plantilla = "/recovery-kit/reset/{token}";
+        assert_eq!(super::ruta_para_log(Some(plantilla), "/recovery-kit/reset/abc"), plantilla);
+        assert_eq!(super::ruta_para_log(Some("/resources/{id}"), "/resources/7"), "/resources/7");
+        assert_eq!(super::ruta_para_log(None, "/x"), "/x");
+    }
 }

@@ -23,7 +23,8 @@ import assert from 'node:assert/strict';
 // mensaje (sesión inteligente, F-04) — necesita `chrome.alarms` aunque este
 // chequeo no ejercite el timeout de inactividad en sí mismo.
 (globalThis as Record<string, unknown>).chrome = {
-	storage: {},
+	// Cada mensaje de puerto lee la preferencia de auto-bloqueo.
+	storage: { session: { get: async () => ({}) } },
 	runtime: { id: 'ellkan-extension-id-fake' },
 	alarms: { create: () => {}, clear: async () => true, onAlarm: { addListener: () => {} } }
 };

@@ -174,6 +174,17 @@ export async function abrirMaterial(post: Post, email: string, passphrase: strin
 	}
 }
 
+/** La `auth_key` de la passphrase, para reautenticar una acción sensible sin
+ * pedir el blob. Con una passphrase equivocada el servidor responde 403. */
+export async function authKeyDe(post: Post, email: string, passphrase: string): Promise<string> {
+	const pre = await post<Prelogin>('/auth/prelogin', { email });
+	const d = await derivarDesbloqueoEnWorker(passphrase, base64ABytes(pre.kdf_salt_b64), pre.kdf_params);
+	const authKey = bytesABase64(d.authKey);
+	d.authKey.fill(0);
+	d.claveEnvoltura.fill(0);
+	return authKey;
+}
+
 /** Un blob recién sellado, listo para subir. */
 export interface BlobClaveNueva {
 	blobB64: string;

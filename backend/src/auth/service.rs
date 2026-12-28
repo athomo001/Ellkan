@@ -35,6 +35,8 @@ const TTL_EMAIL_VERIFICATION_SEGUNDOS: i64 = 24 * 3600;
 /// registro + 5 reenvíos) e intentos fallidos sumados entre todos ellos.
 const MAX_CODIGOS_VERIFICACION_24H: i64 = 6;
 const MAX_INTENTOS_VERIFICACION_24H: i64 = 20;
+/// Lo mismo para el código de dispositivo.
+const MAX_FALLOS_DISPOSITIVO_24H: i64 = 20;
 
 fn hash_de_codigo(codigo: &str) -> Vec<u8> {
     Sha256::digest(codigo.as_bytes()).to_vec()
@@ -447,6 +449,7 @@ where
                 return self.resolver_tras_f02(user, device_token_hash, force_mfa).await;
             }
 
+            self.exigir_cupo_de_dispositivo(user.id).await?;
             let codigo = generar_codigo_device();
             let expires_at = OffsetDateTime::now_utc() + time::Duration::seconds(TTL_DEVICE_CHALLENGE_SEGUNDOS);
             let device_challenge_id = self
@@ -586,8 +589,17 @@ where
         resultado
     }
 
+    async fn exigir_cupo_de_dispositivo(&self, user_id: Uuid) -> Result<(), DomainError> {
+        if self.desafios_dispositivo.fallidos_ultimas_24h(user_id).await? >= MAX_FALLOS_DISPOSITIVO_24H {
+            return Err(DomainError::RateLimited);
+        }
+        Ok(())
+    }
+
     async fn verify_device_con_desafio(&self, desafio: Option<DeviceChallengeRow>, codigo: &str) -> Result<ResultadoVerify, DomainError> {
         let desafio = desafio.ok_or(DomainError::InvalidCredentials)?;
+        // También acá: los desafíos abiertos antes de llegar al tope siguen vivos.
+        self.exigir_cupo_de_dispositivo(desafio.user_id).await?;
 
         // Comparación en tiempo constante — nunca en SQL.
         if !secreto_coincide(&desafio.code_hash, &hash_de_codigo(codigo)) {

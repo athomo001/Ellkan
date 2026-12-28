@@ -1,8 +1,8 @@
 // Autor: Athan Espinoza
 
-// F-36 (pendiente #131): el material del acceso de emergencia es el mismo
-// que el de F-16 (las dos claves privadas del titular, 64 bytes), sellado
-// para la clave pública X25519 del contacto en vez de la de la organización.
+// F-36 (pendiente #131): el material del acceso de emergencia se sella para
+// la clave pública X25519 del contacto: con `view`, sólo la privada X25519 del
+// titular (32 bytes); con `takeover`, las dos privadas (64 bytes).
 //
 // 04-seguridad §"key escrow": el servidor podría entregar una clave pública
 // falsa para quedarse con el material. Por eso la pantalla muestra la huella
@@ -10,7 +10,7 @@
 // contacto ve en su propia cuenta («Mis claves»).
 
 import { api } from '#lib/api/client';
-import { emergenciaApi, type PersonaEmergencia } from '#lib/api/emergencia';
+import { emergenciaApi, type NivelEmergencia, type PersonaEmergencia } from '#lib/api/emergencia';
 import { cargarCrypto } from './wasm';
 import { aadDeRecurso, secretoDesdeJson, type SecretoAbierto, type SecretoJson } from './recursos';
 import { base64ABytes, bytesABase64 } from './b64';
@@ -38,8 +38,16 @@ export async function buscarContacto(email: string): Promise<ContactoConClave> {
 	return { ...r, huella: await huellaDeClave(r.public_key_x25519_b64) };
 }
 
-export function sellarMaterialParaContacto(contacto: ContactoConClave, claves: ClavesDesbloqueadas): Promise<string> {
-	return sellarMaterialParaOrg(contacto.public_key_x25519_b64, claves);
+/** Con `view` sólo se sella la X25519 (descifrar); la Ed25519 firma el login
+ * y el reemplazo de la passphrase, así que va únicamente con `takeover`. */
+export async function sellarMaterialParaContacto(
+	contacto: ContactoConClave,
+	claves: ClavesDesbloqueadas,
+	nivel: NivelEmergencia
+): Promise<string> {
+	if (nivel === 'takeover') return sellarMaterialParaOrg(contacto.public_key_x25519_b64, claves);
+	const wasm = await cargarCrypto();
+	return claves.llavero.conPrivadas((x25519) => bytesABase64(wasm.sellar_para(base64ABytes(contacto.public_key_x25519_b64), x25519)));
 }
 
 /** F-36 (#134): un recurso del titular ya abierto, para la vista de sólo

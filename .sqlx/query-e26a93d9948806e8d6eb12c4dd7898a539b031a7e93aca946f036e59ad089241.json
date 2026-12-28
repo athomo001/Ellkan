@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update group_members set is_admin = false where group_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e26a93d9948806e8d6eb12c4dd7898a539b031a7e93aca946f036e59ad089241"
+}

@@ -32,6 +32,33 @@ pub fn fila_a_resource(row: &sqlx::sqlite::SqliteRow) -> Result<Resource, RepoEr
     })
 }
 
+impl SqliteResourceRepository {
+    /// Borra de verdad un recurso de `created_by` y todo lo que cuelga de él
+    /// (también si ya estaba marcado como borrado).
+    pub async fn purgar(&self, id: Uuid, created_by: Uuid) -> Result<(), RepoError> {
+        let mut tx = self.pool.begin().await?;
+        let id = id.to_string();
+        let propio = sqlx::query("select 1 as x from resources where id = ?1 and created_by = ?2")
+            .bind(&id)
+            .bind(created_by.to_string())
+            .fetch_optional(&mut *tx)
+            .await?;
+        if propio.is_some() {
+            for consulta in [
+                "delete from secret_envelopes where resource_id = ?1",
+                "delete from metadata_deks where resource_id = ?1",
+                "delete from folder_items where resource_id = ?1",
+                "delete from resource_tags where resource_id = ?1",
+                "delete from resources where id = ?1",
+            ] {
+                sqlx::query(consulta).bind(&id).execute(&mut *tx).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
 /// Nueva versión (`updated_at`) de un recurso que se está editando. El
 /// `updated_at` hace de versión para la concurrencia optimista (`If-Match`),
 /// y con precisión de milisegundos dos ediciones dentro del mismo milisegundo

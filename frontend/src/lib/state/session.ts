@@ -8,6 +8,7 @@
 import { declararStore } from './declarative-store';
 import type { ExternalSharePolicy } from '#lib/api/externalShares';
 import type { Llavero } from '#lib/crypto/llavero';
+import { borrarCache } from '#lib/cache/metadataCache';
 
 /** #64: las privadas viven en el `llavero` (WASM o proceso nativo), nunca
  * como bytes en este store. */
@@ -55,6 +56,9 @@ export const clavesDesbloqueadas = declararStore<ClavesDesbloqueadas | null>('cl
 // proceso nativo). Si el valor nuevo reusa el mismo llavero, no se toca.
 let clavesPrevias: ClavesDesbloqueadas | null = null;
 clavesDesbloqueadas.subscribe((nuevas) => {
+	// Sin claves (bloqueo, cierre de sesión o recarga de la página) no queda
+	// cache descifrable, venga de donde venga el bloqueo.
+	if (!nuevas) void borrarCache();
 	if (clavesPrevias && clavesPrevias.llavero !== nuevas?.llavero) clavesPrevias.llavero.cerrar();
 	clavesPrevias = nuevas;
 });

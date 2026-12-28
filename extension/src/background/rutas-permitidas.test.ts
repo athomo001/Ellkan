@@ -23,7 +23,7 @@ describe('rutaPermitida', () => {
 	);
 
 	it('un content script sólo tiene autofill, revelar y crear', () => {
-		expect([...RUTAS_CONTENT].sort()).toEqual(['AUTOFILL_BUSCAR', 'VAULT_CREAR', 'VAULT_REVELAR_SECRETO']);
+		expect([...RUTAS_CONTENT].sort()).toEqual(['AUTOFILL_BUSCAR', 'VAULT_CREAR', 'VAULT_PUEDE_CREAR', 'VAULT_REVELAR_SECRETO']);
 	});
 });
 

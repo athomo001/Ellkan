@@ -237,6 +237,26 @@ impl FolderItemRepository for SqliteFolderItemRepository {
         Ok(())
     }
 
+    /// Escritorio no tiene grupos: sólo cuenta el permiso directo.
+    async fn quitar_a_quienes_perdieron_acceso(&self, folder_id: Uuid) -> Result<(), RepoError> {
+        sqlx::query(
+            "update folder_items set folder_id = null, updated_at = ?2 where folder_id = ?1 and user_id not in \
+             (select grantee_id from permissions where subject_type = 'folder' and subject_id = ?1 and grantee_type = 'user')",
+        )
+        .bind(folder_id.to_string())
+        .bind(fmt_dt(OffsetDateTime::now_utc()))
+        .execute(&self.pool)
+        .await?;
+        sqlx::query(
+            "delete from folder_items where child_folder_id = ?1 and user_id not in \
+             (select grantee_id from permissions where subject_type = 'folder' and subject_id = ?1 and grantee_type = 'user')",
+        )
+        .bind(folder_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     async fn cambios_desde(&self, user_id: Uuid, desde: OffsetDateTime) -> Result<Vec<NodoDeArbol>, RepoError> {
         let filas = sqlx::query(
             "select fi.child_folder_id as folder_id, fi.folder_id as parent_folder_id, \

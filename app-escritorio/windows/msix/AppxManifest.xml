@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Autor: Athan Espinoza
+
+  Paquete MSIX sin firmar (`crear-msix.ps1` reemplaza {VERSION}). El OID del
+  Publisher es el que Windows exige a un paquete sin firma; al firmarlo (o
+  subirlo a la Store) se quita y se usa el sujeto del certificado.
+
+  La virtualización de registro y archivos va desactivada: la app registra el
+  host de la extensión, el inicio con Windows y ellkan:// en HKCU, y su bóveda
+  vive en %APPDATA% (la misma que la instalación MSI).
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap desktop6 rescap">
+  <Identity Name="Ellkan" Version="{VERSION}.0" ProcessorArchitecture="x64"
+            Publisher="CN=Athan Espinoza, OID.2.25.311729368913984317654407730594956997722=1" />
+  <Properties>
+    <DisplayName>Ellkan</DisplayName>
+    <PublisherDisplayName>Athan Espinoza</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="es-ES" />
+  </Resources>
+  <Applications>
+    <Application Id="Ellkan" Executable="ellkan-desktop.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Ellkan" Description="Gestor de contraseñas local y cifrado"
+                          BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png" />
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+</Package>

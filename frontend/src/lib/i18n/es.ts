@@ -42,9 +42,9 @@ const es = {
 		errorVerificarDispositivo: 'No se pudo verificar el dispositivo.',
 		errorPasskey: 'No se pudo iniciar sesión con la passkey.',
 		errorDesbloqueoLocal: 'No se pudo desbloquear.',
-		desbloquearConLlavero: 'Desbloquear con Windows Hello / llavero del SO',
+		desbloquearConLlavero: 'Desbloquear con Windows Hello',
 		oUsaPassphrase: 'o ingresá tu contraseña:',
-		errorLlaveroNoDisponible: 'El llavero del sistema no tiene la clave — ingresá tu contraseña.',
+		errorLlaveroNoDisponible: 'No se pudo verificar con Windows Hello — ingresá tu contraseña.',
 		tokenSeguridadHint: 'Deberías reconocer este color y esta palabra en este dispositivo:',
 		olvidasteTuPassphrase: '¿Olvidaste tu contraseña?',
 		volverAlLogin: '← Volver al inicio de sesión',
@@ -180,6 +180,13 @@ const es = {
 		cambiarTema: 'Cambiar tema',
 		colapsarNav: 'Colapsar menú',
 		expandirNav: 'Expandir menú'
+	},
+	emparejar: {
+		titulo: 'Conectar una extensión',
+		texto: 'Un programa quiere ver tu bóveda a través de la extensión del navegador. Permítelo sólo si lo acabas de pedir tú y el código coincide con el que muestra la extensión.',
+		codigo: 'Código: {codigo}',
+		permitir: 'Permitir',
+		rechazar: 'Rechazar'
 	},
 	lockOverlay: {
 		// spec/15 §7 (#56)
@@ -540,9 +547,10 @@ const es = {
 		desbloqueoTitulo: 'Desbloqueo rápido (este dispositivo)',
 		desbloqueoHint:
 			'Un código TOTP local reemplaza tu contraseña al iniciar sesión en este dispositivo — nunca se transmite al servidor, es independiente del segundo factor de login. Revocarlo acá borra el código local; no afecta otros dispositivos.',
-		llaveroTitulo: 'Llavero del sistema (Windows Hello / biometría)',
+		llaveroTitulo: 'Windows Hello',
 		llaveroHint:
-			'La app guarda una clave de envoltura en el almacén de credenciales nativo de Windows (o el llavero de tu Linux) — nunca tu contraseña ni tu clave privada en claro. Desactivarlo acá la borra sólo de este dispositivo.',
+			'La app guarda tu contraseña cifrada con una clave que sólo Windows Hello puede recrear: cada vez te pide huella, cara o PIN. Desactivarlo acá la borra sólo de este dispositivo.',
+		llaveroNoDisponible: 'Windows Hello no está disponible en este equipo. Configuralo en Windows para activar el desbloqueo.',
 		activoEnDispositivo: 'Activo en este dispositivo.',
 		desactivar: 'Desactivar',
 		activarEnDispositivo: 'Activar en este dispositivo',
@@ -594,6 +602,8 @@ const es = {
 		cerrar: 'Cerrar Ellkan'
 	},
 	settingsEmergency: {
+		requiereRedesignar: 'Esta designación entrega más claves de las necesarias y quedó desactivada: revocala y volvé a designar a la persona.',
+		requiereRedesignarContacto: 'Desactivada hasta que el titular vuelva a designarte.',
 		navTitulo: 'Acceso de emergencia',
 		titulo: 'Acceso de emergencia',
 		intro: 'Elegí a personas de confianza de esta instancia que puedan pedir acceso a tu cuenta si un día no podés entrar. Si piden acceso y no respondés dentro del plazo, se concede solo; mientras tanto podés rechazarlo.',
@@ -656,6 +666,9 @@ const es = {
 		terminos: 'Términos'
 	},
 	sso: {
+		passphraseActual: 'Frase de contraseña',
+		desvincular: 'Desvincular',
+		desvinculado: 'Vínculo quitado.',
 		titulo: 'Inicio de sesión de tu organización',
 		cargando: 'Verificando con tu organización…',
 		errorGenerico: 'No se pudo completar el inicio de sesión con tu organización.',
@@ -844,7 +857,7 @@ const es = {
 		capacidadesTitulo: 'Compatibilidad de este escritorio',
 		capBandeja: 'Ícono en la bandeja del sistema',
 		capAtajo: 'Atajo de teclado global',
-		capLlavero: 'Llavero del sistema (desbloqueo sin contraseña)',
+		capLlavero: 'Llavero del sistema (código local de desbloqueo)',
 		capTerminal: 'Terminal para «Conectar»',
 		capacidadesHint: 'Lo que no está disponible no se rompe: se cae a la alternativa (por ejemplo, sin bandeja la ventana se minimiza en vez de esconderse; en Wayland sin el portal de atajos, el atajo global no está).',
 		actualizacionesTitulo: 'Actualizaciones',
@@ -1346,6 +1359,28 @@ const es = {
 			tokenGenerado: 'Token generado — copialo ahora, no se vuelve a mostrar:'
 		},
 		directorySync: {
+			tipo: 'Tipo de directorio',
+			tipos: { ad: 'Active Directory', openldap: 'OpenLDAP', otro: 'Otro' },
+			tipoAviso: 'Ya hubo una sincronización: cambiar el tipo cambia el atributo de ID externo y las cuentas existentes dejarían de reconocerse.',
+			ca: 'Certificado de la CA interna (opcional)',
+			caHint: 'Sólo si el directorio usa un certificado de una CA propia (archivo PEM).',
+			caCargada: 'CA cargada. Se suma a las del sistema.',
+			caQuitar: 'Quitar CA',
+			avanzado: 'Avanzado',
+			probar: 'Probar conexión',
+			probarUsuario: 'Probar un usuario (usuario o correo)',
+			buscar: 'Buscar',
+			pasos: { network: 'Red', tls: 'Cifrado', bind: 'Cuenta de servicio', base: 'Base de usuarios', users: 'Personas', user: 'Usuario' },
+			ayudas: {
+				network: 'No se llega al servidor: revisa el nombre, el puerto y el firewall.',
+				tls: 'No se pudo cifrar: revisa el certificado; si es de una CA propia, cárgala arriba.',
+				bind: 'El directorio rechazó la cuenta: revisa el DN y la contraseña.',
+				base: 'La base no existe o la cuenta no puede verla.',
+				users: 'No se encontraron personas: revisa la base, la clase y el filtro.',
+				user: 'No se encontró exactamente una persona con ese usuario.'
+			},
+			deshabilitado: 'La cuenta está deshabilitada, vencida o bloqueada: no podría entrar.',
+			sinAtributos: 'Le falta el correo o el ID externo: revisa el mapeo de atributos.',
 			fuentesHint:
 				'Fuentes de grupos (opcional): varias a la vez, por ejemplo grupos de AD, departamento y OU. Cada grupo queda atado al objeto del directorio: si allá se renombra, acá se renombra el mismo grupo. Quien entra a un grupo que ya comparte contraseñas queda pendiente hasta que un manager del grupo abre Ellkan. Sin fuentes, se usa el atributo de arriba.',
 			fuente: 'Fuente',

@@ -84,6 +84,34 @@ async fn sync_incremental_no_repite_lo_ya_sincronizado() {
 #[tokio::test]
 async fn recurso_borrado_aparece_como_tombstone() {
     let entorno = common::levantar().await;
+    // Revocación: se comparte y se quita directo en la base, porque el aviso
+    // tiene que salir sin importar qué camino quitó el acceso.
+    let carla = common::registrar(&entorno, "carla-sync-revoca@test.ellkan").await;
+    let dario = common::registrar(&entorno, "dario-sync-revoca@test.ellkan").await;
+    let sesion_carla = common::login(&entorno, &carla).await;
+    let sesion_dario = common::login(&entorno, &dario).await;
+    let compartido = crear_recurso(&entorno, sesion_carla).await;
+    for consulta in [
+        "insert into secret_envelopes (resource_id, user_id, sealed_dek, secret_ciphertext, secret_nonce) values ($1, $2, 'x', 'x', 'x')",
+        "insert into permissions (subject_type, subject_id, grantee_type, grantee_id, level) values ('resource', $1, 'user', $2, 'read')",
+    ] {
+        sqlx::query(consulta).bind(compartido).bind(dario.user_id).execute(&entorno.pool).await.unwrap();
+    }
+    let antes = sync(&entorno, sesion_dario, None).await["cursor"].as_str().unwrap().to_string();
+    let mut tx = entorno.pool.begin().await.unwrap();
+    for consulta in [
+        "delete from permissions where subject_id = $1 and grantee_id = $2",
+        "delete from secret_envelopes where resource_id = $1 and user_id = $2",
+    ] {
+        sqlx::query(consulta).bind(compartido).bind(dario.user_id).execute(&mut *tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    let revocado = sync(&entorno, sesion_dario, Some(&antes)).await;
+    assert_eq!(revocado["resources"].as_array().unwrap().len(), 1);
+    assert_eq!(revocado["resources"][0]["id"], compartido.to_string());
+    assert_eq!(revocado["resources"][0]["deleted"], true);
+    assert!(revocado["resources"][0]["metadata_ciphertext_b64"].is_null());
+
     let alice = common::registrar(&entorno, "alice-sync-tombstone@test.ellkan").await;
     let sesion = common::login(&entorno, &alice).await;
 

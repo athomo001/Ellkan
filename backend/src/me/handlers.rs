@@ -220,6 +220,23 @@ pub async fn mejorar_kdf(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Reautenticación para acciones que dejan un acceso permanente a la cuenta:
+/// una sesión robada sola no alcanza. 403 (no 401) para no cerrar la sesión
+/// del cliente.
+pub async fn exigir_passphrase(state: &AppState, user_id: uuid::Uuid, auth_key_b64: &str) -> Result<(), DomainError> {
+    use crate::auth::repository::UserRepository;
+    let auth_key = validacion::b64_exacto(auth_key_b64, "auth_key_b64", validacion::LARGO_AUTH_KEY)?;
+    if state.limitador_auth_key.check_key(&format!("reauth:{user_id}")).is_err() {
+        return Err(DomainError::RateLimited);
+    }
+    let (email, _) = state.usuarios.email_y_nombre(user_id).await?.ok_or(DomainError::PermissionDenied)?;
+    let verificador = state.usuarios.material_desbloqueo_por_email(&email).await?.and_then(|m| m.auth_verifier);
+    if !verificador.is_some_and(|v| ellkan_crypto::derivacion::auth_key_coincide(&auth_key, &v)) {
+        return Err(DomainError::PermissionDenied);
+    }
+    Ok(())
+}
+
 pub fn reemplazo_desde(req: &CambiarPassphraseRequest) -> Result<(NuevaClavePrivada, PruebaDePosesion), DomainError> {
     let nueva = NuevaClavePrivada {
         encrypted_private_key_blob: validacion::b64_exacto(

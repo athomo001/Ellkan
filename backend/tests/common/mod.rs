@@ -220,6 +220,17 @@ pub async fn key_material_con_passphrase(entorno: &Entorno, email: &str, passphr
         .unwrap()
 }
 
+/// Cuerpo de reautenticación (`auth_key` derivada como lo hace el cliente).
+#[allow(dead_code)]
+pub async fn reautenticacion(entorno: &Entorno, usuario: &Usuario) -> Value {
+    use secrecy::ExposeSecret;
+    let pre = prelogin(entorno, &usuario.email).await;
+    let salt: [u8; 16] = B64.decode(pre["kdf_salt_b64"].as_str().unwrap()).unwrap().try_into().unwrap();
+    let params: ellkan_crypto::derivacion::ParametrosKdf = serde_json::from_value(pre["kdf_params"].clone()).unwrap();
+    let d = ellkan_crypto::derivacion::derivar_desbloqueo(&usuario.passphrase, &salt, &params).unwrap();
+    json!({ "auth_key_b64": B64.encode(d.auth_key.expose_secret()) })
+}
+
 #[allow(dead_code)]
 pub async fn registrar(entorno: &Entorno, email: &str) -> Usuario {
     let x25519 = KeypairAcuerdo::generar();

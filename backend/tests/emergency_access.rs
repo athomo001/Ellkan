@@ -26,7 +26,7 @@ async fn flujo_designar_aceptar_solicitar_aprobar() {
         .json(&json!({
             "grantee_id": contacto.user_id,
             "access_level": "view",
-            "sealed_material_b64": B64.encode(b"material-opaco-de-prueba"),
+            "sealed_material_b64": B64.encode([7u8; 80]),
             "wait_time_days": 7,
         }))
         .send()
@@ -108,7 +108,7 @@ async fn flujo_designar_aceptar_solicitar_aprobar() {
         .unwrap();
     let lista: Value = resp.json().await.unwrap();
     let fila = lista.as_array().unwrap().iter().find(|f| f["id"] == id).unwrap();
-    assert_eq!(B64.decode(fila["sealed_material_b64"].as_str().unwrap()).unwrap(), b"material-opaco-de-prueba");
+    assert_eq!(B64.decode(fila["sealed_material_b64"].as_str().unwrap()).unwrap(), [7u8; 80]);
 }
 
 #[tokio::test]
@@ -137,7 +137,7 @@ async fn deshabilitado_por_politica_rechaza_nueva_designacion() {
         .json(&json!({
             "grantee_id": contacto.user_id,
             "access_level": "view",
-            "sealed_material_b64": B64.encode(b"x"),
+            "sealed_material_b64": B64.encode([0u8; 80]),
             "wait_time_days": 7,
         }))
         .send()
@@ -210,7 +210,7 @@ async fn solicitud_vencida_se_resuelve_por_timeout_via_repositorio() {
         .json(&json!({
             "grantee_id": contacto.user_id,
             "access_level": "view",
-            "sealed_material_b64": B64.encode(b"x"),
+            "sealed_material_b64": B64.encode([0u8; 80]),
             "wait_time_days": 1,
         }))
         .send()
@@ -264,7 +264,7 @@ async fn solicitud_vencida_se_resuelve_por_timeout_via_repositorio() {
     assert_eq!(fila["status"], "confirmed");
     assert_eq!(
         B64.decode(fila["sealed_material_b64"].as_str().unwrap()).unwrap(),
-        b"x",
+        [0u8; 80],
         "tras el timeout, el contacto debe poder leer el material sin aprobación explícita"
     );
 }
@@ -295,7 +295,7 @@ async fn el_job_de_timeout_no_pisa_una_resolucion_ya_hecha_por_el_titular() {
         .json(&json!({
             "grantee_id": contacto.user_id,
             "access_level": "view",
-            "sealed_material_b64": B64.encode(b"x"),
+            "sealed_material_b64": B64.encode([0u8; 80]),
             "wait_time_days": 1,
         }))
         .send()
@@ -373,7 +373,7 @@ async fn el_titular_recibe_aviso_y_un_solo_recordatorio() {
         .json(&json!({
             "grantee_id": contacto.user_id,
             "access_level": "view",
-            "sealed_material_b64": B64.encode(b"x"),
+            "sealed_material_b64": B64.encode([0u8; 80]),
             "wait_time_days": 4,
         }))
         .send()
@@ -425,4 +425,56 @@ async fn el_titular_recibe_aviso_y_un_solo_recordatorio() {
     assert_eq!(recordatorios.len(), 1);
     assert_eq!(recordatorios[0].granter_email, titular.email);
     assert!(requests.tomar_para_recordatorio().await.unwrap().is_empty(), "el recordatorio sale una sola vez");
+}
+
+/// Una designación `view` antigua (selló las dos privadas) deja de entregarse
+/// y apagar la política corta lo ya concedido.
+#[tokio::test]
+async fn view_antiguo_y_politica_apagada_no_entregan_el_material() {
+    let entorno = common::levantar().await;
+    let titular = common::registrar(&entorno, "titular@test.ellkan").await;
+    let s_titular = common::login(&entorno, &titular).await;
+    let contacto = common::registrar(&entorno, "contacto@test.ellkan").await;
+    let s_contacto = common::login(&entorno, &contacto).await;
+    let url = format!("{}/me/emergency-access", entorno.base);
+    let designar = |largo: usize| {
+        entorno.cliente.post(&url).bearer_auth(s_titular).json(&json!({
+            "grantee_id": contacto.user_id,
+            "access_level": "view",
+            "sealed_material_b64": B64.encode(vec![7u8; largo]),
+            "wait_time_days": 7,
+        }))
+    };
+    assert_eq!(designar(112).send().await.unwrap().status(), 400);
+
+    let cuerpo: Value = designar(80).send().await.unwrap().json().await.unwrap();
+    let id = cuerpo["id"].as_str().unwrap().to_string();
+    for (sesion, paso) in [(s_contacto, "accept"), (s_contacto, "request"), (s_titular, "approve")] {
+        let resp = entorno.cliente.post(format!("{url}/{id}/{paso}")).bearer_auth(sesion).send().await.unwrap();
+        assert_eq!(resp.status(), 200, "{paso}");
+    }
+    let material = || async {
+        let lista: Value = entorno.cliente.get(&url).bearer_auth(s_contacto).send().await.unwrap().json().await.unwrap();
+        lista[0]["sealed_material_b64"].clone()
+    };
+    assert!(material().await.is_string());
+
+    sqlx::query("update organizations set emergency_access_enabled = false")
+        .execute(&entorno.pool)
+        .await
+        .unwrap();
+    assert_eq!(material().await, Value::Null);
+    let resp = entorno.cliente.get(format!("{url}/{id}/vault")).bearer_auth(s_contacto).send().await.unwrap();
+    assert_eq!(resp.status(), 403);
+
+    sqlx::query("update organizations set emergency_access_enabled = true")
+        .execute(&entorno.pool)
+        .await
+        .unwrap();
+    sqlx::query("update emergency_access set sealed_material = $1")
+        .bind(vec![7u8; 112])
+        .execute(&entorno.pool)
+        .await
+        .unwrap();
+    assert_eq!(material().await, Value::Null);
 }

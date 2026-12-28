@@ -17,7 +17,6 @@ pub struct Cliente {
 pub struct OpcionesMtls {
     pub client_cert_path: String,
     pub client_key_path: String,
-    pub ca_bundle_path: Option<String>,
 }
 
 /// Rechaza redirects cross-host/cross-scheme (F-35, `CheckRedirect`): sin
@@ -150,7 +149,22 @@ pub struct RecursoResponse {
     pub id: Uuid,
     pub metadata_ciphertext_b64: String,
     pub metadata_nonce_b64: String,
-    pub created_by: Uuid,
+    /// `None` si quien creó el recurso fue purgado.
+    pub created_by: Option<Uuid>,
+    /// `user_key` (personal) o `shared_key` (clave de equipo).
+    #[serde(default)]
+    pub metadata_key_type: String,
+    #[serde(default)]
+    pub metadata_key_id: Option<Uuid>,
+    /// DEK propia sellada; sólo viene en el listado.
+    #[serde(default)]
+    pub own_sealed_dek_b64: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ClaveEquipoResponse {
+    pub id: Uuid,
+    pub own_sealed_private_key_b64: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -232,7 +246,7 @@ fn a_resultado<T: serde::de::DeserializeOwned>(resp: reqwest::blocking::Response
 }
 
 impl Cliente {
-    pub fn nuevo(base_url: String, mtls: Option<OpcionesMtls>) -> anyhow::Result<Self> {
+    pub fn nuevo(base_url: String, mtls: Option<OpcionesMtls>, ca_bundle_path: Option<String>) -> anyhow::Result<Self> {
         let mut builder = reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::custom(checar_redirect));
 
         if let Some(opciones) = mtls {
@@ -244,12 +258,13 @@ impl Cliente {
             let identidad =
                 reqwest::Identity::from_pem(&pem).map_err(|e| anyhow::anyhow!("certificado/clave de cliente inválidos: {e}"))?;
             builder = builder.identity(identidad);
+        }
 
-            if let Some(ca_ruta) = &opciones.ca_bundle_path {
-                let ca_pem = std::fs::read(ca_ruta).map_err(|e| anyhow::anyhow!("no se pudo leer --ca-bundle ({ca_ruta}): {e}"))?;
-                let ca = reqwest::Certificate::from_pem(&ca_pem).map_err(|e| anyhow::anyhow!("CA bundle inválido: {e}"))?;
-                builder = builder.add_root_certificate(ca);
-            }
+        // Independiente de mTLS: sirve para un servidor con CA propia.
+        if let Some(ca_ruta) = &ca_bundle_path {
+            let ca_pem = std::fs::read(ca_ruta).map_err(|e| anyhow::anyhow!("no se pudo leer --ca-bundle ({ca_ruta}): {e}"))?;
+            let ca = reqwest::Certificate::from_pem(&ca_pem).map_err(|e| anyhow::anyhow!("CA bundle inválido: {e}"))?;
+            builder = builder.add_root_certificate(ca);
         }
 
         Ok(Self { http: builder.build()?, base_url })
@@ -389,6 +404,11 @@ impl Cliente {
         a_resultado(resp)
     }
 
+    pub fn listar_claves_equipo(&self, session_id: Uuid) -> anyhow::Result<Vec<ClaveEquipoResponse>> {
+        let resp = self.http.get(format!("{}/metadata-keys", self.base_url)).bearer_auth(session_id).send()?;
+        a_resultado(resp)
+    }
+
     pub fn crear_recurso(&self, session_id: Uuid, req: &CrearRecursoRequest) -> anyhow::Result<RecursoResponse> {
         let resp = self.http.post(format!("{}/resources", self.base_url)).bearer_auth(session_id).json(req).send()?;
         a_resultado(resp)
@@ -498,9 +518,15 @@ mod tests {
     #[test]
     fn rechaza_redirect_cross_host() {
         let addr = servidor_que_redirige_a_otro_host();
-        let cliente = Cliente::nuevo(format!("http://{addr}"), None).unwrap();
+        let cliente = Cliente::nuevo(format!("http://{addr}"), None, None).unwrap();
         let resultado = cliente.healthz();
         assert!(resultado.is_err(), "un redirect cross-host debería fallar, no seguirse");
+    }
+
+    #[test]
+    fn el_ca_bundle_se_usa_sin_certificado_de_cliente() {
+        let resultado = Cliente::nuevo("https://ejemplo.invalid".into(), None, Some("no-existe.pem".into()));
+        assert!(resultado.is_err(), "si la ruta se ignorara, construir el cliente no fallaría");
     }
 
     /// Mismo host/scheme que la base — el redirect sí debe seguirse hasta el 200 final.
@@ -529,7 +555,7 @@ mod tests {
             }
         });
 
-        let cliente = Cliente::nuevo(format!("http://{addr}"), None).unwrap();
+        let cliente = Cliente::nuevo(format!("http://{addr}"), None, None).unwrap();
         let resultado = cliente.healthz();
         assert_eq!(resultado.unwrap(), "ok", "un redirect same-host sí debe seguirse");
     }

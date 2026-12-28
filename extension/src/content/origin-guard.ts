@@ -30,3 +30,11 @@ export function mismoOrigenParaFill(origenPedido: string, hrefActual: string): b
 	// esquemas opacos tipo `null`).
 	return actual === origenPedido && origenPedido !== 'null';
 }
+
+/** `false` si alguno de los estilos (el menú y sus ancestros) lo dejó
+ * invisible o casi: un clic sobre algo que no se ve no es consentimiento. */
+export function esClaramenteVisible(estilos: { opacity: string; visibility: string; filter: string }[]): boolean {
+	return estilos.every(
+		(e) => Number(e.opacity || 1) >= 0.9 && e.visibility !== 'hidden' && !/opacity\(/.test(e.filter)
+	);
+}

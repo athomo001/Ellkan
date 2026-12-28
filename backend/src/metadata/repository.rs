@@ -49,6 +49,7 @@ pub trait MetadataKeyRepository {
         public_key_x25519: &[u8],
         fingerprint: &str,
         limite: i64,
+        destinatarios: &[(Uuid, Vec<u8>)],
     ) -> impl Future<Output = Result<Option<MetadataKey>, RepoError>> + Send;
 
     /// H-29: versión atómica de `activas` (exige exactamente 1) + `crear` +
@@ -61,6 +62,7 @@ pub trait MetadataKeyRepository {
         id_entrante: Uuid,
         public_key_x25519: &[u8],
         fingerprint: &str,
+        destinatarios: &[(Uuid, Vec<u8>)],
     ) -> impl Future<Output = Result<Option<(MetadataKey, MetadataKey, i64)>, RepoError>> + Send;
 }
 
@@ -158,6 +160,7 @@ impl MetadataKeyRepository for PgMetadataKeyRepository {
         public_key_x25519: &[u8],
         fingerprint: &str,
         limite: i64,
+        destinatarios: &[(Uuid, Vec<u8>)],
     ) -> Result<Option<MetadataKey>, RepoError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query!(r#"select 1 as "x!" from metadata_keys where expired_at is null and deleted_at is null for update"#)
@@ -185,6 +188,7 @@ impl MetadataKeyRepository for PgMetadataKeyRepository {
         )
         .fetch_one(&mut *tx)
         .await?;
+        insertar_envelopes(&mut tx, fila.id, destinatarios).await?;
         tx.commit().await?;
 
         Ok(Some(MetadataKey {
@@ -201,6 +205,7 @@ impl MetadataKeyRepository for PgMetadataKeyRepository {
         id_entrante: Uuid,
         public_key_x25519: &[u8],
         fingerprint: &str,
+        destinatarios: &[(Uuid, Vec<u8>)],
     ) -> Result<Option<(MetadataKey, MetadataKey, i64)>, RepoError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query!(r#"select 1 as "x!" from metadata_keys where expired_at is null and deleted_at is null for update"#)
@@ -266,9 +271,34 @@ impl MetadataKeyRepository for PgMetadataKeyRepository {
         .execute(&mut *tx)
         .await?;
 
+        insertar_envelopes(&mut tx, entrante.id, destinatarios).await?;
         tx.commit().await?;
         Ok(Some((saliente, entrante, total_pendiente)))
     }
+}
+
+/// Alta de los sobres dentro de la misma transacción que crea la clave: si
+/// uno falla no queda una clave (ni una rotación) a medias.
+async fn insertar_envelopes(
+    tx: &mut sqlx::PgConnection,
+    metadata_key_id: Uuid,
+    destinatarios: &[(Uuid, Vec<u8>)],
+) -> Result<(), RepoError> {
+    for (user_id, sealed_private_key) in destinatarios {
+        sqlx::query!(
+            r#"insert into metadata_key_envelopes (metadata_key_id, user_id, sealed_private_key) values ($1, $2, $3)"#,
+            metadata_key_id,
+            user_id,
+            sealed_private_key,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| match &e {
+            sqlx::Error::Database(db) if db.is_unique_violation() => RepoError::Conflict,
+            _ => RepoError::Database(e),
+        })?;
+    }
+    Ok(())
 }
 
 #[derive(Clone)]

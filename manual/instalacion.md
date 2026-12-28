@@ -2,6 +2,25 @@
 
 ## Modos de instalación
 
+### App de escritorio con MSIX (Windows 11)
+
+Experimental. Es la app de escritorio, no el servidor. El paquete `Ellkan_X.Y.Z_x64.msix` de la [Release](https://github.com/athomo001/Ellkan/releases) no está firmado, así que Windows no lo instala con doble clic: hace falta PowerShell **como administrador** (Inicio → escribir `powershell` → *Ejecutar como administrador*).
+
+1. Comprueba la descarga; el resultado tiene que coincidir con la línea del archivo en `SHA256SUMS.txt`:
+
+   ```powershell
+   cd $env:USERPROFILE\Downloads
+   Get-FileHash .\Ellkan_X.Y.Z_x64.msix
+   ```
+
+2. Instálalo:
+
+   ```powershell
+   Add-AppxPackage -Path .\Ellkan_X.Y.Z_x64.msix -AllowUnsigned
+   ```
+
+Para actualizar, descarga el paquete nuevo y repite el comando: esta instalación no se actualiza sola. Para quitarlo: `Get-AppxPackage Ellkan | Remove-AppxPackage`. La bóveda queda en tu perfil, la misma que usa la instalación MSI; no instales las dos a la vez.
+
 ### Docker Compose (oficial, recomendado)
 
 Ver [README.md](../README.md#instalación-rápida) para el paso a paso completo. Un solo comando (`docker compose up -d`) levanta `ellkan` (backend + frontend servidos del mismo binario) y `ellkan-db` (Postgres 18). Las migraciones corren automáticamente al arrancar — no hay paso manual de `migrate`.
@@ -59,7 +78,12 @@ Las dos variables tienen que estar juntas — con sólo una, el binario falla al
 
 **Opción B — reverse proxy delante** (Caddy, nginx, Traefik) si preferís separar responsabilidades (WAF, renovación automática de Let's Encrypt sin gestionarla vos, etc.) — cualquiera de los tres sirve, no hay una integración especial de Ellkan con ninguno en particular; apuntalo al puerto HTTP interno de `ellkan` como backend.
 
-Con un reverse proxy delante, decile a Ellkan cuál es con `ELLKAN_TRUSTED_PROXIES` en `.env` (IPs o rangos CIDR separados por coma; por ejemplo, la red de Docker del proxy: `ELLKAN_TRUSTED_PROXIES=172.16.0.0/12`). Sin esto, los límites de solicitudes sin sesión (recuperación de cuenta, enlaces externos, login) ven a todos los usuarios con la IP del proxy y los cuentan como uno solo: alguien que abusa bloquea a todos. Con la variable, Ellkan toma la IP real de `X-Forwarded-For` sólo cuando la conexión viene de ese proxy (el proxy tiene que agregar esa cabecera; Caddy, nginx y Traefik lo hacen por defecto o con `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` en nginx). Un valor inválido hace que el servidor no arranque.
+Con un reverse proxy delante hacen falta dos cosas en `.env`:
+
+1. Si el proxy corre en la misma máquina, `ELLKAN_BIND=127.0.0.1`: el puerto de Ellkan queda accesible sólo para él. Si el proxy es un contenedor de la misma red de Docker, apuntalo a `ellkan:8080` y usá también `ELLKAN_BIND=127.0.0.1`. Si está en otra máquina, limitá con el firewall quién llega a ese puerto.
+2. `ELLKAN_TRUSTED_PROXIES` con la IP del proxy tal como la ve Ellkan (varias, separadas por coma). No pongas un rango amplio como `172.16.0.0/12`: cualquiera que llegue al puerto desde una IP de ese rango podría inventar su IP de origen y saltarse los límites (en Docker, las conexiones desde afuera pueden llegar con la IP de la puerta de enlace). Para saber cuál es, mirá la IP de origen en `docker logs ellkan` al entrar a través del proxy.
+
+Sin esto, los límites de solicitudes sin sesión (recuperación de cuenta, enlaces externos, login) ven a todos los usuarios con la IP del proxy y los cuentan como uno solo: alguien que abusa bloquea a todos. Con la variable, Ellkan toma la IP real de `X-Forwarded-For` sólo cuando la conexión viene de ese proxy (el proxy tiene que agregar esa cabecera; Caddy, nginx y Traefik lo hacen por defecto o con `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` en nginx). Un valor inválido hace que el servidor no arranque.
 
 Con `ELLKAN_RP_ORIGIN` en `https://…`, Ellkan manda además `Strict-Transport-Security` (un año): después de la primera visita, el navegador ya no intenta entrar por HTTP. Antes de ponerla, confirmá que el sitio responde bien por HTTPS.
 
@@ -113,12 +137,32 @@ Si tu instancia va a quedar completamente cerrada y no vas a implementar ninguna
 
 ## Backup y restauración
 
-Comandos completos en [manual/cli.md](cli.md#comandos) (`ellkan-cli admin backup create`/`backup restore`). Puntos operativos que no están ahí:
+Comandos completos en [manual/cli.md](cli.md#comandos) (`ellkan-cli admin backup create`/`backup restore`). Los dos usan `pg_dump`/`psql` de la máquina donde corre la CLI (cliente de PostgreSQL 18) y la variable `DATABASE_URL` que se explica ahí.
+
+**Restaurar exige una base vacía**, sin ninguna tabla. El servidor crea las tablas al arrancar, así que hay que restaurar **antes** de arrancarlo:
+
+```bash
+# Instancia nueva (con ./secrets ya en su lugar): levantar sólo la base.
+docker compose up -d ellkan-db
+
+# Instancia que ya se usó: parar el servidor y recrear la base.
+# BORRA todos los datos actuales: hacé un backup antes.
+docker compose stop ellkan
+docker compose exec ellkan-db sh -c 'dropdb --force -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+
+# En los dos casos: restaurar y recién después arrancar.
+DATABASE_URL="postgres://ellkan:$(cat secrets/postgres_password.txt)@localhost:5433/ellkan" \
+  ellkan-cli admin backup restore --input backup.age --identity AGE-SECRET-KEY-...
+docker compose up -d
+```
+
+El restore es una sola transacción: ante cualquier error (base no vacía, archivo truncado, SQL que falla) termina con error y no deja nada aplicado.
+
+Puntos operativos:
 
 - **El backup es del sistema completo** (todas las tablas vía `pg_dump` en streaming, cifrado con [`age`](https://github.com/FiloSottile/age) antes de tocar disco — nunca queda un dump en claro) — no hay backup parcial (sólo-vault, sólo-usuarios, etc.) en v1.
 - **La clave privada `age` de restauración no vive en la instancia** — guardala aparte (gestor de secretos, un lugar frío) desde el mismo momento en que generás el par de claves. Perder esa clave privada hace el backup irrecuperable — no hay puerta trasera, es cifrado real.
-- **Restaurar es destructivo sobre la base destino** — pensalo como "reemplazar", no "fusionar". El flujo recomendado para migrar de servidor: levantar el `docker-compose.yml` nuevo con la base vacía (migraciones corren solas al arrancar), después `backup restore` apuntando su `DATABASE_URL` a esa base recién creada, antes de exponerla a usuarios reales.
-- **Restaurar no reimporta `ellkan_secrets_key.txt`** — ese archivo es del *servidor* (cifra en reposo el TOTP de login), no de los datos. Si el backup se restaura en una instancia nueva con una `ellkan_secrets_key` distinta a la original, todo TOTP de login ya configurado queda indescifrable — cada usuario tiene que reconfigurar su TOTP. Para evitar esto, restaurá también el `ellkan_secrets_key.txt` original junto con los datos, guardado en el mismo lugar frío que la clave `age`.
+- **Restaurar no reimporta `ellkan_secrets_key.txt`**: ese archivo es del *servidor*, no está en el backup. Con una clave distinta a la original quedan indescifrables el TOTP de login (cada usuario tiene que reconfigurarlo), la contraseña de SMTP (deja de salir el correo), la contraseña de la cuenta de directorio LDAP y la clave de firma del servidor (fallan los avisos firmados de revocación a las apps de escritorio). Restaurá el `ellkan_secrets_key.txt` original junto con los datos, guardado en el mismo lugar frío que la clave `age`.
 
 ## Ver qué está pasando (logs)
 

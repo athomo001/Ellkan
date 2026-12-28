@@ -28,6 +28,14 @@ pub struct SetupTotpResponse {
     pub otpauth_uri: String,
 }
 
+/// Cuerpo opcional de `/me/mfa/totp/setup`: obligatorio si ya hay un TOTP
+/// confirmado (reemplazarlo exige demostrar el actual).
+#[derive(Debug, Default, Deserialize)]
+pub struct SetupTotpRequest {
+    #[serde(default)]
+    pub current_code: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ConfirmarTotpRequest {
     pub code: String,

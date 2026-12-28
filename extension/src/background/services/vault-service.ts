@@ -17,6 +17,7 @@ import { SesionStorage } from '../storage/sesion-storage';
 import { pedirAlServidor } from '../transporte';
 import { conReintento429 } from '../reintento';
 import { AuthService } from './auth-service';
+import { mezclarEdicion } from './mezclar-edicion';
 import { type EstrategiaMatch, normalizarEstrategia, ESTRATEGIA_MATCH_DEFAULT } from './uri-match';
 
 interface ErrorApi {
@@ -237,6 +238,20 @@ async function cargarClavesMetadataCompartidas(
 	return mapa;
 }
 
+/** Recurso y secreto vigentes, descifrados, con todos sus campos. */
+async function abrirRecurso(serverUrl: string, sessionId: string, x25519Private: Uint8Array, resourceId: string) {
+	const wasm = await cargarCrypto();
+	const recurso = await get<RecursoCrudo>(serverUrl, `/resources/${resourceId}`, sessionId);
+	if (!recurso.created_by) throw new Error('recurso sin creador registrado');
+
+	const secreto = await get<SecretoCrudo>(serverUrl, `/resources/${resourceId}/secret`, sessionId);
+	const dek = wasm.abrir_sellado(x25519Private, base64ABytes(secreto.sealed_dek_b64));
+	const aad = aadDeRecurso(resourceId, recurso.created_by);
+	const bytes = wasm.descifrar_aead(dek, base64ABytes(secreto.secret_nonce_b64), base64ABytes(secreto.secret_ciphertext_b64), aad);
+	const json: SecretoJson = JSON.parse(new TextDecoder().decode(bytes));
+	return { recurso, dek, json };
+}
+
 export const VaultService = {
 	async listar(): Promise<ItemVault[]> {
 		// F-56 fase 2 (#63): emparejada con la app, le pregunta a ella.
@@ -316,17 +331,8 @@ export const VaultService = {
 	 * mismo blob cifrado. */
 	async revelarSecreto(resourceId: string): Promise<SecretoRevelado> {
 		if (await enModoApp()) return secretoDesdeApp(resourceId);
-		const wasm = await cargarCrypto();
 		const { serverUrl, sessionId, x25519Private } = await sesionActiva();
-
-		const recurso = await get<RecursoCrudo>(serverUrl, `/resources/${resourceId}`, sessionId);
-		if (!recurso.created_by) throw new Error('recurso sin creador registrado');
-
-		const secreto = await get<SecretoCrudo>(serverUrl, `/resources/${resourceId}/secret`, sessionId);
-		const dek = wasm.abrir_sellado(x25519Private, base64ABytes(secreto.sealed_dek_b64));
-		const aad = aadDeRecurso(resourceId, recurso.created_by);
-		const bytes = wasm.descifrar_aead(dek, base64ABytes(secreto.secret_nonce_b64), base64ABytes(secreto.secret_ciphertext_b64), aad);
-		const json: SecretoJson = JSON.parse(new TextDecoder().decode(bytes));
+		const { json } = await abrirRecurso(serverUrl, sessionId, x25519Private, resourceId);
 		return { password: json.password ?? json.token ?? '', notes: json.notes ?? '', totpSecret: json.totp_secret };
 	},
 
@@ -398,14 +404,20 @@ export const VaultService = {
 			claveMetadata = clave;
 		}
 
-		const metadata: MetadataJson = { name: datos.nombre, username: datos.usuario, uri: datos.uri };
-		// Preserva la estrategia del recurso si el editor no la cambió — sin
-		// esto, editar desde el popup borraría un `exact`/`base_domain`/`never`
-		// elegido antes (mismo cuidado que el resto de campos reconstruidos).
-		const matching = datos.matching ?? item.matching;
-		if (matching !== ESTRATEGIA_MATCH_DEFAULT) metadata.matching = matching;
-		const secretoJson: SecretoJson = { password: datos.password, notes: datos.notas };
-		if (datos.totpSecretBase32) secretoJson.totp_secret = datos.totpSecretBase32;
+		// Se mezcla sobre lo que hay hoy: el formulario no conoce todos los
+		// campos (clave SSH privada, códigos de recuperación…) y no se pierden.
+		const actual = await abrirRecurso(serverUrl, sessionId, x25519Private, item.id);
+		const metadataActual: MetadataJson = JSON.parse(
+			new TextDecoder().decode(
+				wasm.descifrar_aead(
+					item.metadataKeyType === 'shared_key' ? claveMetadata : actual.dek,
+					base64ABytes(actual.recurso.metadata_nonce_b64),
+					base64ABytes(actual.recurso.metadata_ciphertext_b64),
+					aad
+				)
+			)
+		);
+		const { metadata, secreto: secretoJson } = mezclarEdicion(metadataActual, actual.json, datos, item.matching);
 
 		const metadataCifrada = wasm.cifrar_aead(claveMetadata, new TextEncoder().encode(JSON.stringify(metadata)), aad);
 		const secretoCifrado = wasm.cifrar_aead(dek, new TextEncoder().encode(JSON.stringify(secretoJson)), aad);

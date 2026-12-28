@@ -1,32 +1,32 @@
 // Autor: Athan Espinoza
 
-// F-50: desbloqueo rápido vía el llavero/biometría del SO (Windows
-// Credential Manager / Secret Service en Linux) — mismo espíritu que F-38
-// (`totp-local.ts`): la passphrase real nunca se manda al servidor para
-// esto, sólo se envuelve localmente y se desenvuelve para seguir el login
-// normal sin volver a escribirla. A diferencia de F-38 (clave derivada de
-// un secreto TOTP que el usuario también posee), acá la clave de
-// envoltura es un DEK aleatorio que NUNCA sale de la máquina: sólo vive en
-// el almacén nativo de credenciales del SO (`#lib/tauri/llavero.ts`,
-// comandos Tauri `guardar/recuperar/eliminar_envoltura_llavero`, criterio
-// H-01 — nunca la passphrase/clave privada en claro en ese almacén).
+// F-50: desbloqueo con Windows Hello. La passphrase se envuelve localmente
+// (nunca viaja al servidor) con una clave que NO se guarda en ningún lado: se
+// deriva de la firma que Windows hace de un desafío con una clave del usuario,
+// y para firmar pide huella, cara o PIN (`src-tauri/src/hello.rs`). En disco
+// sólo quedan el desafío y el texto cifrado, inútiles sin pasar por Windows
+// Hello. Fuera de Windows (o sin Hello configurado) queda apagado.
 //
-// Sólo tiene sentido en modo escritorio (Tauri) — en la web no hay
-// llavero del SO al que preguntarle; `enModoEscritorio()` gatea cada
-// función acá, mismo criterio que `llavero.ts`.
+// La versión anterior dejaba la clave en el almacén de credenciales, que
+// cualquier programa del usuario puede leer sin ninguna verificación: lo que
+// haya quedado de ella se borra (`retirarLlaveroViejo`).
 
 import { cargarCrypto } from './wasm';
 import { bytesABase64, base64ABytes } from './b64';
-import { guardarEnvolturaLlavero, recuperarEnvolturaLlavero, eliminarEnvolturaLlavero } from '#lib/tauri/llavero';
+import { eliminarEnvolturaLlavero } from '#lib/tauri/llavero';
 import { enModoEscritorio } from '#lib/tauri/conectar';
 
 interface BlobEnvuelto {
+	version: 2;
+	desafioB64: string;
 	cipherB64: string;
 	nonceB64: string;
 }
 
+const PREFIJO = 'ellkan:llavero-local:';
+
 function claveStorage(email: string): string {
-	return `ellkan:llavero-local:${email}`;
+	return `${PREFIJO}${email}`;
 }
 
 function aad(email: string): Uint8Array {
@@ -37,58 +37,90 @@ function leerBlob(email: string): BlobEnvuelto | null {
 	const crudo = localStorage.getItem(claveStorage(email));
 	if (!crudo) return null;
 	try {
-		return JSON.parse(crudo) as BlobEnvuelto;
+		const blob = JSON.parse(crudo) as BlobEnvuelto;
+		return blob.version === 2 ? blob : null;
 	} catch {
 		return null;
 	}
 }
 
-/** `true` si ya hay una passphrase envuelta guardada localmente para este
- * email en este dispositivo — no confirma que el llavero del SO todavía
- * tenga la clave (eso recién se descubre al intentar `desbloquear`). */
+async function invocar<T>(comando: string, args?: Record<string, unknown>): Promise<T> {
+	const { invoke } = await import('@tauri-apps/api/core');
+	return invoke<T>(comando, args);
+}
+
+/** Pide Windows Hello y devuelve la clave de 32 bytes derivada de la firma. */
+async function claveDeHello(email: string, desafioB64: string, crear: boolean): Promise<Uint8Array> {
+	const firmaB64 = await invocar<string>('hello_firmar', { cuenta: email, desafioB64, crear });
+	const firma = base64ABytes(firmaB64);
+	const clave = new Uint8Array(await crypto.subtle.digest('SHA-256', firma as BufferSource));
+	firma.fill(0);
+	return clave;
+}
+
+/** ¿Este equipo tiene Windows Hello configurado? */
+export async function disponible(): Promise<boolean> {
+	if (!enModoEscritorio()) return false;
+	return invocar<boolean>('hello_disponible').catch(() => false);
+}
+
+/** `true` si hay una passphrase envuelta guardada para este email. */
 export function estaActivo(email: string): boolean {
 	return enModoEscritorio() && leerBlob(email) !== null;
 }
 
-/**
- * Genera una clave de envoltura aleatoria nueva, envuelve la passphrase ya
- * verificada (el caller la confirma con `verificarPassphrase` antes de
- * llamar acá, mismo criterio que F-38) y persiste: la clave va al llavero
- * nativo del SO, el blob cifrado a `localStorage` — nunca la clave junto
- * al blob que abre, separación física entre "la llave" y "la puerta"
- * (mismo espíritu que `device-key.ts`).
- */
+/** Envuelve la passphrase (ya verificada por el caller). Pide Windows Hello. */
 export async function activar(email: string, passphrase: string): Promise<void> {
 	const wasm = await cargarCrypto();
-	const clave = wasm.generar_dek();
+	const desafioB64 = bytesABase64(crypto.getRandomValues(new Uint8Array(32)));
+	const clave = await claveDeHello(email, desafioB64, true);
 	const cifrado = wasm.cifrar_aead(clave, new TextEncoder().encode(passphrase), aad(email));
-
-	await guardarEnvolturaLlavero(email, bytesABase64(clave));
-	const blob: BlobEnvuelto = { cipherB64: bytesABase64(cifrado.ciphertext), nonceB64: bytesABase64(cifrado.nonce) };
+	clave.fill(0);
+	const blob: BlobEnvuelto = {
+		version: 2,
+		desafioB64,
+		cipherB64: bytesABase64(cifrado.ciphertext),
+		nonceB64: bytesABase64(cifrado.nonce)
+	};
 	localStorage.setItem(claveStorage(email), JSON.stringify(blob));
 }
 
 export async function desactivar(email: string): Promise<void> {
 	localStorage.removeItem(claveStorage(email));
+	if (!enModoEscritorio()) return;
+	await invocar('hello_borrar', { cuenta: email }).catch(() => {});
 	await eliminarEnvolturaLlavero(email);
 }
 
 /**
- * Recupera la clave del llavero del SO y desenvuelve la passphrase — el
- * llamador sigue el mismo flujo que si el usuario la hubiera tipeado
- * (`iniciarSesion`), mismo criterio que `totp-local.ts::desbloquear`.
- * `null` si el llavero no tiene la clave (revocada afuera de la app,
- * servicio de llavero no disponible, etc.) — degradación explícita, el
- * caller cae a pedir la passphrase normal, nunca falla en silencio.
+ * Pide Windows Hello y devuelve la passphrase. `null` si no está activo o la
+ * verificación falló o se canceló: el caller pide la passphrase normal.
  */
 export async function desbloquear(email: string): Promise<string | null> {
 	const blob = leerBlob(email);
 	if (!blob) return null;
+	try {
+		const clave = await claveDeHello(email, blob.desafioB64, false);
+		const wasm = await cargarCrypto();
+		const bytes = wasm.descifrar_aead(clave, base64ABytes(blob.nonceB64), base64ABytes(blob.cipherB64), aad(email));
+		clave.fill(0);
+		return new TextDecoder().decode(bytes);
+	} catch {
+		return null;
+	}
+}
 
-	const claveB64 = await recuperarEnvolturaLlavero(email);
-	if (!claveB64) return null;
-
-	const wasm = await cargarCrypto();
-	const bytes = wasm.descifrar_aead(base64ABytes(claveB64), base64ABytes(blob.nonceB64), base64ABytes(blob.cipherB64), aad(email));
-	return new TextDecoder().decode(bytes);
+/** Borra los envoltorios sin Windows Hello de versiones anteriores, con su
+ * clave en el almacén de credenciales. Se llama una vez al arrancar. */
+export async function retirarLlaveroViejo(): Promise<void> {
+	if (!enModoEscritorio()) return;
+	const viejos: string[] = [];
+	for (let i = 0; i < localStorage.length; i++) {
+		const k = localStorage.key(i);
+		if (k?.startsWith(PREFIJO) && !leerBlob(k.slice(PREFIJO.length))) viejos.push(k.slice(PREFIJO.length));
+	}
+	for (const email of viejos) {
+		localStorage.removeItem(claveStorage(email));
+		await eliminarEnvolturaLlavero(email);
+	}
 }

@@ -13,7 +13,7 @@ use crate::audit::models::{AuditEventType, EventoAuditoria};
 use crate::error::DomainError;
 use crate::eventos::{DomainEvent, EmisorDeEventos};
 
-use super::models::{EmergencyAccess, RecursoDelTitular};
+use super::models::{EmergencyAccess, LARGO_SELLADO_SOLO_DESCIFRADO, RecursoDelTitular};
 use super::repository::{EmergencyAccessPolicyRepository, EmergencyAccessRepository, EmergencyAccessRequestRepository};
 
 pub struct EmergencyAccessService<'a, P, EA, R> {
@@ -33,6 +33,14 @@ where
         Ok(self.policy.habilitado().await?)
     }
 
+    /// Apagar la política corta también las designaciones ya hechas.
+    async fn exigir_habilitado(&self) -> Result<(), DomainError> {
+        if !self.policy.habilitado().await? {
+            return Err(DomainError::PermissionDenied);
+        }
+        Ok(())
+    }
+
     pub async fn actualizar_politica(&self, actor_id: Uuid, habilitado: bool) -> Result<(), DomainError> {
         self.policy.actualizar(habilitado).await?;
         let _ = self.eventos.send(DomainEvent::Auditoria(
@@ -50,11 +58,12 @@ where
         sealed_material: Vec<u8>,
         wait_time_days: i32,
     ) -> Result<EmergencyAccess, DomainError> {
-        if !self.policy.habilitado().await? {
-            return Err(DomainError::PermissionDenied);
-        }
+        self.exigir_habilitado().await?;
         if access_level != "view" && access_level != "takeover" {
             return Err(DomainError::ValidacionInvalida("access_level debe ser 'view' o 'takeover'".into()));
+        }
+        if access_level == "view" && sealed_material.len() != LARGO_SELLADO_SOLO_DESCIFRADO {
+            return Err(DomainError::ValidacionInvalida("con nivel 'view' sólo se sella la clave de descifrado".into()));
         }
         if wait_time_days < 1 {
             return Err(DomainError::ValidacionInvalida("wait_time_days debe ser al menos 1".into()));
@@ -81,12 +90,15 @@ where
 
     pub async fn listar(&self, user_id: Uuid) -> Result<Vec<(EmergencyAccess, Option<String>, bool)>, DomainError> {
         let filas = self.accesos.listar_por_titular_o_contacto(user_id).await?;
+        let habilitado = self.policy.habilitado().await?;
         let mut resultado = Vec::with_capacity(filas.len());
         for acceso in filas {
             let ultima = self.requests.ultima_de(acceso.id).await?;
             let estado_solicitud = ultima.as_ref().map(|r| r.status.clone());
-            let puede_leer_material =
-                acceso.grantee_id == user_id && ultima.as_ref().is_some_and(|r| r.status == "approved" || r.status == "granted_by_timeout");
+            let puede_leer_material = habilitado
+                && acceso.material_entregable()
+                && acceso.grantee_id == user_id
+                && ultima.as_ref().is_some_and(|r| r.status == "approved" || r.status == "granted_by_timeout");
             resultado.push((acceso, estado_solicitud, puede_leer_material));
         }
         Ok(resultado)
@@ -123,7 +135,8 @@ where
             .ultima_de(id)
             .await?
             .is_some_and(|r| r.status == "approved" || r.status == "granted_by_timeout");
-        if !concedido {
+        self.exigir_habilitado().await?;
+        if !concedido || !acceso.material_entregable() {
             return Err(DomainError::PermissionDenied);
         }
         Ok(acceso)
@@ -156,6 +169,7 @@ where
         if acceso.grantee_id != actor_id {
             return Err(DomainError::PermissionDenied);
         }
+        self.exigir_habilitado().await?;
         if acceso.status != "invited" {
             return Err(DomainError::Conflict);
         }
@@ -185,6 +199,7 @@ where
         if acceso.grantee_id != actor_id {
             return Err(DomainError::PermissionDenied);
         }
+        self.exigir_habilitado().await?;
         if acceso.status == "invited" {
             return Err(DomainError::ValidacionInvalida("el contacto todavía no aceptó esta designación".into()));
         }
@@ -224,6 +239,10 @@ where
         let acceso = self.accesos.buscar(id).await?.ok_or(DomainError::NotFound)?;
         if acceso.granter_id != actor_id {
             return Err(DomainError::PermissionDenied);
+        }
+        // Rechazar (y revocar) siguen disponibles con la función apagada.
+        if nuevo_status == "approved" {
+            self.exigir_habilitado().await?;
         }
         let pendiente = self.requests.pendiente_de(id).await?.ok_or(DomainError::NotFound)?;
         if !self.requests.resolver(pendiente.id, nuevo_status).await? {

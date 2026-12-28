@@ -5,6 +5,9 @@
 //! `POST /auth/verify-device` (F-02); se extiende sin tocar lo ya escrito
 //! cuando haga falta un consumidor nuevo (auditoría, rotación de metadata key).
 
+use std::sync::{Arc, OnceLock};
+
+use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
 use crate::audit::models::EventoAuditoria;
@@ -98,11 +101,41 @@ pub enum DomainEvent {
     Auditoria(EventoAuditoria),
 }
 
-pub type EmisorDeEventos = tokio::sync::broadcast::Sender<DomainEvent>;
+/// Bus de eventos. La auditoría tiene además un canal propio sin límite: el
+/// `broadcast` descarta los eventos más viejos cuando un consumidor se atrasa
+/// (ráfagas, purgas grandes) y un registro de auditoría no se puede perder.
+#[derive(Clone)]
+pub struct EmisorDeEventos {
+    bus: broadcast::Sender<DomainEvent>,
+    auditoria: Arc<OnceLock<mpsc::UnboundedSender<EventoAuditoria>>>,
+}
+
+impl EmisorDeEventos {
+    pub fn send(&self, evento: DomainEvent) -> Result<usize, broadcast::error::SendError<DomainEvent>> {
+        if let DomainEvent::Auditoria(entrada) = &evento
+            && let Some(canal) = self.auditoria.get()
+        {
+            let _ = canal.send(entrada.clone());
+        }
+        self.bus.send(evento)
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<DomainEvent> {
+        self.bus.subscribe()
+    }
+
+    /// Canal sin descarte de la auditoría; lo toma un único consumidor. Antes
+    /// de llamarlo no se encola nada (así no crece si nadie lo consume).
+    pub fn suscribir_auditoria(&self) -> mpsc::UnboundedReceiver<EventoAuditoria> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        assert!(self.auditoria.set(tx).is_ok(), "la auditoría ya tiene consumidor");
+        rx
+    }
+}
 
 pub fn nuevo_canal() -> EmisorDeEventos {
-    let (tx, _rx) = tokio::sync::broadcast::channel(256);
-    tx
+    let (bus, _rx) = broadcast::channel(256);
+    EmisorDeEventos { bus, auditoria: Arc::default() }
 }
 
 /// Hallazgo de seguridad (auditoría 2026-08-12, H-03): `broadcast::Receiver::recv()`
@@ -128,5 +161,25 @@ pub async fn recibir_tolerando_lag(receptor: &mut tokio::sync::broadcast::Receiv
             }
             Err(RecvError::Closed) => return None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::models::AuditEventType;
+
+    #[test]
+    fn la_auditoria_no_se_pierde_aunque_supere_la_capacidad_del_bus() {
+        let emisor = nuevo_canal();
+        let mut auditoria = emisor.suscribir_auditoria();
+        for _ in 0..1000 {
+            let _ = emisor.send(DomainEvent::Auditoria(EventoAuditoria::nuevo(AuditEventType::UserPurged, None)));
+        }
+        let mut recibidas = 0;
+        while auditoria.try_recv().is_ok() {
+            recibidas += 1;
+        }
+        assert_eq!(recibidas, 1000);
     }
 }

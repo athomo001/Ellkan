@@ -19,11 +19,13 @@
 	import TextField from '#lib/components/TextField.svelte';
 	import { registrarPasskey, listarPasskeys, revocarPasskey, type Passkey } from '#lib/crypto/passkeys';
 	import { verificarPassphrase } from '#lib/crypto/identity';
+	import { authKeyDe } from '#lib/crypto/desbloqueo';
 	import { generarSetup, confirmarYActivar, estaActivo, desactivar, disponible as totpLocalDisponible } from '#lib/crypto/totp-local';
 	import {
 		estaActivo as llaveroEstaActivo,
 		activar as activarLlavero,
-		desactivar as desactivarLlavero
+		desactivar as desactivarLlavero,
+		disponible as helloDisponible
 	} from '#lib/crypto/llavero-local';
 	import { enModoEscritorio } from '#lib/tauri/conectar';
 	import { accountRecoveryApi, type ClaveOrg } from '#lib/api/accountRecovery';
@@ -35,7 +37,7 @@
 	import { ssoApi } from '#lib/api/sso';
 	import { sesion, clavesDesbloqueadas } from '#lib/state/session';
 	import { t } from '#lib/i18n';
-	import { ApiError } from '#lib/api/client';
+	import { api, ApiError } from '#lib/api/client';
 
 	let label = $state('');
 	let passphrasePasskey = $state('');
@@ -231,6 +233,10 @@
 	// en algo que el usuario tipea después. Sólo tiene sentido en modo
 	// escritorio (Tauri) — la Card entera se oculta en la web.
 	let llaveroActivo = $state(false);
+	let hayHello = $state(false);
+	onMount(async () => {
+		hayHello = await helloDisponible();
+	});
 	$effect(() => {
 		llaveroActivo = email ? llaveroEstaActivo(email) : false;
 	});
@@ -307,6 +313,7 @@
 	// organización. Sólo se ofrece si la instancia tiene uno configurado.
 	let ssoHabilitado = $state(false);
 	let vinculandoSso = $state(false);
+	let passphraseSso = $state('');
 	let errorSso = $state<string | undefined>();
 	onMount(() => {
 		if (enModoEscritorio()) return;
@@ -321,9 +328,25 @@
 		errorSso = undefined;
 		try {
 			// Navegación completa: el proveedor vuelve a `/sso/callback`.
-			window.location.assign((await ssoApi.vincular()).authorization_url);
+			window.location.assign((await ssoApi.vincular(await authKeyDe(api.post, email, passphraseSso))).authorization_url);
 		} catch (err) {
 			errorSso = err instanceof ApiError ? err.message : get(t).sso.errorGenerico;
+			vinculandoSso = false;
+		}
+	}
+
+	let ssoDesvinculado = $state(false);
+	async function desvincularSso() {
+		vinculandoSso = true;
+		errorSso = undefined;
+		ssoDesvinculado = false;
+		try {
+			await ssoApi.desvincular(await authKeyDe(api.post, email, passphraseSso));
+			ssoDesvinculado = true;
+			passphraseSso = '';
+		} catch (err) {
+			errorSso = err instanceof ApiError ? err.message : get(t).sso.errorGenerico;
+		} finally {
 			vinculandoSso = false;
 		}
 	}
@@ -438,6 +461,8 @@
 	{#if llaveroActivo}
 		<p class="ok">{$t.settingsSecurity.activoEnDispositivo}</p>
 		<Button variant="danger" onclick={revocarLlavero}>{$t.settingsSecurity.desactivar}</Button>
+	{:else if !hayHello}
+		<p class="hint">{$t.settingsSecurity.llaveroNoDisponible}</p>
 	{:else if activandoLlaveroPaso === 'inicial'}
 		<Button variant="secondary" onclick={() => (activandoLlaveroPaso = 'passphrase')}>
 			{$t.settingsSecurity.activarEnDispositivo}
@@ -518,7 +543,10 @@
 	<Card>
 		<h2>{$t.sso.vincularTitulo}</h2>
 		<p class="hint">{$t.sso.vincularHint}</p>
-		<Button variant="secondary" onclick={vincularSso} loading={vinculandoSso}>{$t.sso.vincular}</Button>
+		<TextField label={$t.sso.passphraseActual} type="password" bind:value={passphraseSso} autocomplete="current-password" />
+		<Button variant="secondary" onclick={vincularSso} loading={vinculandoSso} disabled={!passphraseSso}>{$t.sso.vincular}</Button>
+		<Button variant="danger" onclick={desvincularSso} loading={vinculandoSso} disabled={!passphraseSso}>{$t.sso.desvincular}</Button>
+		{#if ssoDesvinculado}<p class="ok">{$t.sso.desvinculado}</p>{/if}
 		{#if errorSso}<p class="error" role="alert">{errorSso}</p>{/if}
 	</Card>
 {/if}

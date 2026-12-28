@@ -98,7 +98,7 @@ impl AuditLogRepository for PgAuditLogRepository {
         let filas = sqlx::query_as!(
             FilaAuditLog,
             r#"
-            select ael.id, ael.actor_user_id, u.email as "actor_email?", ael.event_type,
+            select ael.id, ael.actor_user_id, coalesce(ael.actor_email, u.email) as "actor_email?", ael.event_type,
                    ael.subject_type, ael.subject_id, ael.metadata, ael.created_at
             from audit_log_entries ael
             left join users u on u.id = ael.actor_user_id
@@ -133,7 +133,7 @@ impl AuditLogRepository for PgAuditLogRepository {
         let filas = sqlx::query_as!(
             FilaAuditLog,
             r#"
-            select ael.id, ael.actor_user_id, u.email as "actor_email?", ael.event_type,
+            select ael.id, ael.actor_user_id, coalesce(ael.actor_email, u.email) as "actor_email?", ael.event_type,
                    ael.subject_type, ael.subject_id, ael.metadata, ael.created_at
             from audit_log_entries ael
             left join users u on u.id = ael.actor_user_id

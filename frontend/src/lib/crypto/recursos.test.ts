@@ -43,7 +43,7 @@ vi.mock('#lib/sync/notificador', () => ({
 vi.mock('#lib/sync/vinculacion', () => ({ obtenerVinculacion: vi.fn(), sesionRemotaVigente: vi.fn() }));
 vi.mock('#lib/sync/remoteClient', () => ({ clienteRemoto: vi.fn() }));
 vi.mock('#lib/sync/persistencia', () => ({ obtenerPersistencia: vi.fn(async () => 'full') }));
-vi.mock('#lib/cache/metadataCache', () => ({ leerDeCache: vi.fn(), guardarEnCache: vi.fn() }));
+vi.mock('#lib/cache/metadataCache', () => ({ leerDeCache: vi.fn(), guardarEnCache: vi.fn(), borrarCache: vi.fn() }));
 
 const { comandoDeConexion, crearRecurso, infoConexion, urlSegura, verSecreto } = await import('./recursos');
 

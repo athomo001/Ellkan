@@ -70,6 +70,9 @@ pub struct ListarScimQuery {
     pub start_index: i64,
     #[serde(default = "default_count")]
     pub count: i64,
+    /// `userName eq "…"` o `externalId eq "…"`.
+    #[serde(default)]
+    pub filter: Option<String>,
 }
 
 fn default_start_index() -> i64 {
@@ -139,5 +142,38 @@ pub struct ScimTokenRowResponse {
 impl From<ScimTokenRow> for ScimTokenRowResponse {
     fn from(fila: ScimTokenRow) -> Self {
         Self { id: fila.id, created_at: fila.created_at, revoked_at: fila.revoked_at }
+    }
+}
+
+/// `active` como booleano o como texto (Entra manda `"False"`).
+pub fn como_booleano(v: &serde_json::Value) -> Option<bool> {
+    match v {
+        serde_json::Value::Bool(b) => Some(*b),
+        serde_json::Value::String(s) if s.eq_ignore_ascii_case("true") => Some(true),
+        serde_json::Value::String(s) if s.eq_ignore_ascii_case("false") => Some(false),
+        _ => None,
+    }
+}
+
+/// `(atributo, valor)` de un filtro `atributo eq "valor"`.
+pub fn filtro_eq(filtro: &str) -> Option<(&str, &str)> {
+    let (atributo, resto) = filtro.trim().split_once(' ')?;
+    let (operador, valor) = resto.trim_start().split_once(' ')?;
+    let valor = valor.trim().strip_prefix('"')?.strip_suffix('"')?;
+    operador.eq_ignore_ascii_case("eq").then_some((atributo, valor))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn active_como_texto_y_filtros() {
+        assert_eq!(como_booleano(&json!("False")), Some(false));
+        assert_eq!(como_booleano(&json!(true)), Some(true));
+        assert_eq!(como_booleano(&json!("no")), None);
+        assert_eq!(filtro_eq(r#"userName eq "a b@x.com""#), Some(("userName", "a b@x.com")));
+        assert_eq!(filtro_eq(r#"userName co "a""#), None);
     }
 }

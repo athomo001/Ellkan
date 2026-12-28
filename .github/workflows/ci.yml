@@ -8,16 +8,18 @@
 name: CI
 
 on:
-  push:
-    branches: [main, develop]
+  # En `main` y `develop` lo llama Release, que no publica si esto falla.
+  workflow_call:
   pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Con el nombre del workflow: llamado desde Release no comparte grupo con
+  # otras corridas. En `main` nunca se cancela (cortaría la publicación).
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -176,8 +178,16 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        if: matrix.so == 'linux'
         with:
           tool: wasm-pack@0.15.0,tauri-driver@2.2.0
+      # La acción de arriba no arranca su bash en la máquina Windows de GitHub
+      # (actions/partner-runner-images#169): ahí se compilan.
+      - name: wasm-pack y tauri-driver (Windows)
+        if: matrix.so == 'windows'
+        run: |
+          cargo install --locked wasm-pack@0.15.0
+          cargo install --locked tauri-driver@2.2.0
       - name: Librerías de sistema (Linux)
         if: matrix.so == 'linux'
         run: |
@@ -241,6 +251,7 @@ jobs:
         run: |
           $env:APPDATA = "$env:RUNNER_TEMP\e2e-datos"
           $env:ELLKAN_CONFIG_DIR = "$env:RUNNER_TEMP\e2e-config"
+          $env:ELLKAN_E2E = '1'
           New-Item -ItemType Directory -Force $env:APPDATA, $env:ELLKAN_CONFIG_DIR | Out-Null
           $driver = Start-Process tauri-driver -ArgumentList '--native-driver', "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" -PassThru -NoNewWindow
           Start-Sleep 3
@@ -291,7 +302,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: extension/pnpm-lock.yaml
       - name: Dependencias
-        run: pnpm -C extension install --frozen-lockfile
+        run: |
+          pnpm -C extension install --frozen-lockfile
+          # La extensión importa código de `frontend/src`, cuyo tsconfig
+          # extiende uno que vive en las dependencias del frontend.
+          pnpm -C frontend install --frozen-lockfile
       - name: Build e2e (fixture, nunca se empaqueta)
         working-directory: extension
         run: ELLKAN_E2E=1 BROWSER=${{ matrix.navegador }} node build.mjs

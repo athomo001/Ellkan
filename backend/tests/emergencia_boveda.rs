@@ -193,7 +193,11 @@ async fn designar_y_conceder(
         .json(&json!({
             "grantee_id": contacto.user_id,
             "access_level": nivel,
-            "sealed_material_b64": B64.encode(sellado::sellar_bytes(contacto.x25519.publica(), &privadas)),
+            // `view` sólo admite la X25519.
+            "sealed_material_b64": B64.encode(sellado::sellar_bytes(
+                contacto.x25519.publica(),
+                &privadas[..if nivel == "view" { 32 } else { 64 }],
+            )),
             "wait_time_days": 1,
         }))
         .send()

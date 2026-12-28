@@ -507,6 +507,7 @@ pub async fn mover(
         permisos: &state.permisos,
         grupos: &state.miembros_de_grupo,
         roles: &state.roles,
+        eventos: state.eventos.clone(),
     }
     .mover_recurso(auth.user_id, resource_id, req.folder_id)
     .await?;

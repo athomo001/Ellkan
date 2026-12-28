@@ -13,6 +13,7 @@
 # versión nueva: `node .github/scripts/fijar-version.mjs X.Y.Z` + CHANGELOG).
 # Se compila y publica:
 #   - Windows: MSI + ZIP portable (`build-windows.ps1`, el mismo script local)
+#     y un MSIX sin firmar, experimental y opcional (`windows/msix/`)
 #   - Linux:   AppImage + .deb + .rpm (`build-linux.sh`)
 #   - Flatpak: reempaquetado del .deb (#70); opcional, no frena la Release
 #   - macOS:   .dmg + .app (Apple Silicon) y la extensión de Safari, sin
@@ -102,6 +103,12 @@ jobs:
             echo "seguir=$seguir"; echo "publicar=$publicar"; } >> "$GITHUB_OUTPUT"
           echo "Versión $numero → $tag (canal $canal, notas «$seccion», publicar=$publicar)"
 
+  # Las mismas pruebas del CI. Nada que salga del repo (imagen en GHCR, firma
+  # en addons.mozilla.org, Release) ocurre si fallan.
+  ci:
+    name: Pruebas
+    uses: ./.github/workflows/ci.yml
+
   windows:
     if: needs.version.outputs.seguir == 'true'
     name: Windows (MSI + portable)
@@ -172,6 +179,16 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node frontend/node_modules/@tauri-apps/cli/tauri.js signer sign "salida/Ellkan_$($env:VERSION)_x64_es-ES.msi"
+      - name: Probar el MSI y el portable
+        run: ./.github/scripts/probar-msi.ps1 -Carpeta salida
+      # MSIX sin firmar, experimental: si falla, la Release sale sin él.
+      - name: MSIX
+        continue-on-error: true
+        run: |
+          $msix = "salida/Ellkan_$($env:VERSION)_x64.msix"
+          ./app-escritorio/windows/msix/crear-msix.ps1 -Zip "salida/Ellkan_$($env:VERSION)_x64_portable.zip" -Version $env:VERSION -Destino $msix
+          try { ./app-escritorio/windows/msix/probar-msix.ps1 -Paquete $msix }
+          catch { Remove-Item $msix; throw }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -182,7 +199,9 @@ jobs:
     if: needs.version.outputs.seguir == 'true'
     name: Linux (AppImage + .deb + .rpm)
     needs: version
-    runs-on: ubuntu-24.04
+    # La base más vieja soportada: compilar acá evita depender de símbolos
+    # de una glibc más nueva que la de Ubuntu 22.04.
+    runs-on: ubuntu-22.04
     env:
       VERSION: ${{ needs.version.outputs.numero }}
       # Sólo si existe el secreto; la clave en sí va únicamente al paso de firma.
@@ -192,6 +211,10 @@ jobs:
       - name: Toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # La caché no distingue la versión de Ubuntu: reusar lo compilado en otra
+        # rompe el enlazado (símbolos de una glibc más nueva).
+        with:
+          prefix-key: v1-ubuntu-22.04
       - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: wasm-pack@0.15.0
@@ -206,6 +229,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            frontend/pnpm-lock.yaml
+            extension/pnpm-lock.yaml
       - name: Fijar la versión
         run: node .github/scripts/fijar-version.mjs "$VERSION"
       - name: CLI
@@ -236,6 +263,33 @@ jobs:
           name: linux
           path: salida/*
           if-no-files-found: error
+
+  # Cada paquete se instala y arranca en una distribución limpia antes de publicar.
+  probar-linux:
+    if: needs.version.outputs.seguir == 'true'
+    name: Probar ${{ matrix.formato }} en ${{ matrix.imagen }}
+    needs: [version, linux]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { imagen: 'ubuntu:22.04', formato: deb }
+          - { imagen: 'debian:12', formato: deb }
+          - { imagen: 'ubuntu:24.04', formato: deb }
+          - { imagen: 'fedora:42', formato: rpm }
+          - { imagen: 'ubuntu:22.04', formato: AppImage }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: linux
+      - name: Instalar y arrancar
+        run: |
+          paquete=$(ls linux/*."${{ matrix.formato }}")
+          docker run --rm -v "$PWD:/repo:ro" "${{ matrix.imagen }}" \
+            bash -c "cp '/repo/$paquete' /tmp/ && bash /repo/.github/scripts/probar-paquete.sh '/tmp/$(basename "$paquete")'"
 
   # Pendiente #70: Flatpak a partir del .deb del job de Linux (mismo binario).
   flatpak:
@@ -314,27 +368,28 @@ jobs:
       # La extensión viaja dentro del ejecutable (build.rs la embebe).
       - name: Preparar la extensión embebida
         run: node app-escritorio/scripts/preparar-extension.mjs
-      # Con el secreto, Tauri arma además `Ellkan.app.tar.gz` + `.sig` para el
-      # actualizador (F-53): en macOS nadie retoca el paquete después, así que
-      # la firma de Tauri vale tal cual.
+      # La clave del actualizador no entra al build (scripts y dependencias
+      # podrían leerla): se firma en un paso aparte.
       - name: Compilar y empaquetar (.app + .dmg)
         working-directory: app-escritorio/src-tauri
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          extra=()
-          [ "$FIRMAR_ACTUALIZADOR" = "true" ] && extra=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
-          node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build --bundles app,dmg "${extra[@]}"
+        run: node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build --bundles app,dmg
       - name: Juntar artefactos
         run: |
           mkdir -p salida
           cp -v target/release/bundle/dmg/*.dmg "salida/Ellkan_${VERSION}_aarch64.dmg"
           ditto -c -k --keepParent target/release/bundle/macos/Ellkan.app "salida/Ellkan_${VERSION}_aarch64.app.zip"
-          if [ -f target/release/bundle/macos/Ellkan.app.tar.gz.sig ]; then
-            cp -v target/release/bundle/macos/Ellkan.app.tar.gz "salida/Ellkan_${VERSION}_aarch64.app.tar.gz"
-            cp -v target/release/bundle/macos/Ellkan.app.tar.gz.sig "salida/Ellkan_${VERSION}_aarch64.app.tar.gz.sig"
-          fi
+      # F-53: paquete del actualizador, mismo formato que arma Tauri (un tar.gz
+      # con `Ellkan.app` en la raíz). COPYFILE_DISABLE evita los archivos `._*`.
+      - name: Firmar para el actualizador
+        if: env.FIRMAR_ACTUALIZADOR == 'true'
+        env:
+          COPYFILE_DISABLE: "1"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          paquete="salida/Ellkan_${VERSION}_aarch64.app.tar.gz"
+          tar -czf "$paquete" -C target/release/bundle/macos Ellkan.app
+          node frontend/node_modules/@tauri-apps/cli/tauri.js signer sign "$PWD/$paquete"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
@@ -409,12 +464,12 @@ jobs:
   extension:
     if: needs.version.outputs.seguir == 'true'
     name: Extensión (Chromium + Firefox)
-    needs: version
+    needs: [version, ci]
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.version.outputs.numero }}
-      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
-      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+      # Sólo si existen los secretos; las credenciales van únicamente al paso de firma.
+      FIRMAR_XPI: ${{ secrets.AMO_JWT_ISSUER != '' && secrets.AMO_JWT_SECRET != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain (rust-toolchain.toml)
@@ -452,10 +507,15 @@ jobs:
         run: |
           cd salida
           for f in ellkan-*.zip ellkan-*.xpi; do mv -v "$f" "${f%.*}-${VERSION}.${f##*.}"; done
+      - name: Build para firmar
+        if: needs.version.outputs.canal == 'main' && env.FIRMAR_XPI == 'true'
+        run: pnpm -C extension build:firefox
       - name: Firmar el .xpi en addons.mozilla.org
-        if: needs.version.outputs.canal == 'main' && env.AMO_JWT_ISSUER != '' && env.AMO_JWT_SECRET != ''
+        if: needs.version.outputs.canal == 'main' && env.FIRMAR_XPI == 'true'
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
-          pnpm -C extension build:firefox
           npx --yes web-ext@10.8.0 sign --source-dir extension/dist --channel unlisted \
             --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --artifacts-dir firmado
           firmado=$(ls firmado/*.xpi)
@@ -469,7 +529,7 @@ jobs:
   docker:
     if: needs.version.outputs.seguir == 'true'
     name: Imagen Docker (GHCR)
-    needs: version
+    needs: [version, ci]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -524,16 +584,20 @@ jobs:
 
   publicar:
     name: Publicar la Release
-    needs: [version, windows, linux, flatpak, macos, safari, extension, docker]
+    needs: [version, ci, windows, linux, probar-linux, flatpak, macos, safari, extension, docker]
     # El Flatpak es opcional: si falla, la Release sale igual sin él.
     if: >-
-      !cancelled() && needs.version.outputs.publicar == 'true' &&
+      !cancelled() && needs.version.outputs.publicar == 'true' && needs.ci.result == 'success' &&
       needs.windows.result == 'success' && needs.linux.result == 'success' &&
+      needs.probar-linux.result == 'success' &&
       needs.macos.result == 'success' && needs.safari.result == 'success' &&
       needs.extension.result == 'success' && needs.docker.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Procedencia firmada de los archivos (`gh attestation verify`).
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.version.outputs.tag }}
@@ -557,6 +621,10 @@ jobs:
           node .github/scripts/latest-json.mjs artefactos "$NUMERO" "https://github.com/$REPO/releases/download/$TAG" "$SECCION"
       - name: Sumas SHA-256
         run: cd artefactos && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Procedencia firmada de los archivos
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artefactos/*
       # Las notas (.github/release-notas.md) separan lo que trae la Release
       # (app de escritorio + extensión, uso personal) del servidor para
       # equipos (imagen Docker, que no incluye la app de escritorio). Abajo

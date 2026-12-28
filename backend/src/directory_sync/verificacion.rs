@@ -32,7 +32,7 @@ use ellkan_crypto::secretos::ClaveSecreta32;
 
 use super::models::DirectorySyncConfig;
 use super::repository::{DirectorySyncConfigRepository, PgDirectorySyncConfigRepository};
-use super::service::{conectar_ldap, escapar_filtro_ldap, filtro_de_usuarios};
+use super::service::{PLAZO_LDAP, condicion_id, conectar_ldap, filtro_de_usuarios};
 
 /// Resultado de mirar una cuenta en el directorio.
 #[derive(Debug, PartialEq, Eq)]
@@ -201,13 +201,11 @@ impl VerificadorDirectorio {
             .ok_or("sin credencial de bind")?;
         let mut ldap = conectar_ldap(cfg, credencial, &self.secrets_key).await.map_err(|e| e.to_string())?;
         let campo = cfg.attribute_mapping.get("external_id").cloned().unwrap_or_else(|| "uid".into());
-        let filtro = format!(
-            "(&{}({}={}))",
-            filtro_de_usuarios(cfg),
-            escapar_filtro_ldap(&campo),
-            escapar_filtro_ldap(external_id)
-        );
+        // Un id con la forma equivocada es config rota, no una baja.
+        let condicion = condicion_id(&campo, external_id).ok_or("el identificador guardado no corresponde al atributo mapeado")?;
+        let filtro = format!("(&{}{condicion})", filtro_de_usuarios(cfg));
         let resultado = ldap
+            .with_timeout(PLAZO_LDAP)
             .search(
                 base_dn,
                 Scope::Subtree,

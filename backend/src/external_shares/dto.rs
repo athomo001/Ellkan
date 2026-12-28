@@ -34,6 +34,8 @@ pub struct ExternalShareContenidoResponse {
 #[derive(Debug, Serialize)]
 pub struct ExternalShareResumenResponse {
     pub id: Uuid,
+    pub created_by: Uuid,
+    pub created_by_email: String,
     pub password_protected: bool,
     pub max_views: i32,
     pub view_count: i32,

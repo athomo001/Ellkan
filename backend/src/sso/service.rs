@@ -107,9 +107,7 @@ pub enum SsoError {
     Protocolo(String),
     #[error("state inválido, vencido, o ya usado")]
     StateInvalido,
-    #[error(
-        "el IdP no confirmó el email (email_verified) y ya existe una cuenta local con ese email — no se vincula sin confirmación explícita"
-    )]
+    #[error("el IdP no confirmó el email (email_verified): no se vincula ni se crea ninguna cuenta")]
     EmailNoVerificado,
     #[error("no existe una cuenta local con ese email y el aprovisionamiento automático está deshabilitado")]
     SinCuentaYJitDeshabilitado,
@@ -375,6 +373,20 @@ where
         Ok(user_id)
     }
 
+    /// Quita la identidad del IdP de la cuenta propia (el handler ya
+    /// reautenticó al dueño). 404 si no estaba vinculada.
+    pub async fn desvincular(&self, user_id: Uuid) -> Result<(), DomainError> {
+        if !self.identities.desvincular(user_id, PROVIDER).await? {
+            return Err(DomainError::NotFound);
+        }
+        let _ = self.eventos.send(DomainEvent::Auditoria(
+            EventoAuditoria::nuevo(AuditEventType::SsoAccountLinked, Some(user_id))
+                .con_sujeto("user", user_id)
+                .con_metadata(serde_json::json!({ "desvinculada": true })),
+        ));
+        Ok(())
+    }
+
     /// F-17: vinculación de cuenta al primer login SSO — decisión explícita,
     /// riesgo real de account takeover si se hace mal (informado por la
     /// cascada real de Bitwarden). Identidad ya vinculada matchea por
@@ -407,6 +419,12 @@ where
 
         if !cfg.jit_provisioning_enabled {
             return Ok(ResultadoLinking::SinCuentaYJitDeshabilitado);
+        }
+
+        // Sin correo verificado, cualquiera con una cuenta en el IdP podría
+        // crear (y quedarse con) la cuenta de otra persona antes que ella.
+        if !email_verified {
+            return Ok(ResultadoLinking::RechazadoEmailNoVerificado);
         }
 
         // JIT provisioning: alta nueva sin ninguna clave criptográfica

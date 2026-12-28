@@ -86,6 +86,7 @@ impl ReposDeCarpetas {
             permisos: &self.permisos,
             grupos: &self.grupos,
             roles: &self.roles,
+            eventos: ellkan_backend::eventos::nuevo_canal(),
         }
     }
 }

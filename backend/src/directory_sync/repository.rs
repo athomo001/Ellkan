@@ -27,6 +27,9 @@ pub trait DirectorySyncConfigRepository {
         group_membership_attribute: &str,
     ) -> Result<(), RepoError>;
 
+    /// Certificado (público) de la CA del directorio; `None` la quita.
+    async fn actualizar_ca(&self, ca_pem: Option<&str>) -> Result<(), RepoError>;
+
     async fn guardar_resultado_dry_run(&self, resultado: &Value) -> Result<(), RepoError>;
     async fn marcar_sync_aplicado(&self) -> Result<(), RepoError>;
 
@@ -36,6 +39,9 @@ pub trait DirectorySyncConfigRepository {
     /// #52: las cuentas que el sync acaba de ver quedan gestionadas por el
     /// directorio (se verifican en el login) y verificadas ahora.
     async fn marcar_gestionados(&self, external_ids: &[String]) -> Result<(), RepoError>;
+
+    /// ¿Hay cuentas que el directorio ya gestiona?
+    async fn hay_cuentas_gestionadas(&self) -> Result<bool, RepoError>;
 
     /// #53: sincronización automática y tope de bajas.
     async fn actualizar_sync_automatico(&self, habilitado: bool, intervalo: i32, tope: Option<i32>) -> Result<(), RepoError>;
@@ -72,7 +78,7 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
                    user_object_class, sync_groups, group_membership_attribute,
                    directory_unreachable_policy, grace_seconds, session_revalidate_seconds,
                    auto_sync_enabled, poll_interval_seconds, max_deactivations_per_run, last_auto_sync_error,
-                   group_sources, sync_cursor, last_full_sync_at, full_reconcile_interval_hours
+                   group_sources, sync_cursor, last_full_sync_at, full_reconcile_interval_hours, ca_pem
             from directory_sync_config where organization_id = 1
             "#,
         )
@@ -104,6 +110,7 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
             sync_cursor: fila.sync_cursor,
             last_full_sync_at: fila.last_full_sync_at,
             full_reconcile_interval_hours: fila.full_reconcile_interval_hours,
+            ca_pem: fila.ca_pem,
         })
     }
 
@@ -151,6 +158,13 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
         )
         .execute(&self.pool)
         .await?;
+        Ok(())
+    }
+
+    async fn actualizar_ca(&self, ca_pem: Option<&str>) -> Result<(), RepoError> {
+        sqlx::query!(r#"update directory_sync_config set ca_pem = $1 where organization_id = 1"#, ca_pem)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -247,6 +261,15 @@ impl DirectorySyncConfigRepository for PgDirectorySyncConfigRepository {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    async fn hay_cuentas_gestionadas(&self) -> Result<bool, RepoError> {
+        let hay = sqlx::query_scalar!(
+            r#"select exists(select 1 from users where managed_by = 'directory_sync' and deleted_at is null) as "hay!""#
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(hay)
     }
 
     async fn obtener_credencial_bind(&self) -> Result<Option<(Vec<u8>, Vec<u8>)>, RepoError> {

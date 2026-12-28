@@ -10,7 +10,7 @@
 import type { WorkerName } from './types';
 
 /** Lo único que puede pedir un content script. */
-export const RUTAS_CONTENT: readonly string[] = ['AUTOFILL_BUSCAR', 'VAULT_REVELAR_SECRETO', 'VAULT_CREAR'];
+export const RUTAS_CONTENT: readonly string[] = ['AUTOFILL_BUSCAR', 'VAULT_REVELAR_SECRETO', 'VAULT_PUEDE_CREAR', 'VAULT_CREAR'];
 
 export function rutaPermitida(worker: WorkerName, tipo: string): boolean {
 	return worker === 'QuickAccess' || RUTAS_CONTENT.includes(tipo);

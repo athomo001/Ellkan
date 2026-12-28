@@ -118,7 +118,17 @@ pub fn parsear_env(s: &str) -> Result<(String, String, String), String> {
 /// Comillas para la shell: POSIX (`'…'`) o PowerShell (`'…'` con `''`).
 pub fn citar(valor: &str, powershell: bool) -> String {
     if powershell {
-        format!("'{}'", valor.replace('\'', "''"))
+        // PowerShell también cierra la cadena con las comillas tipográficas
+        // simples (U+2018..U+201B): se escapan duplicándolas, igual que `'`.
+        let mut citado = String::from("'");
+        for c in valor.chars() {
+            if matches!(c, '\'' | '\u{2018}'..='\u{201B}') {
+                citado.push(c);
+            }
+            citado.push(c);
+        }
+        citado.push('\'');
+        citado
     } else {
         format!("'{}'", valor.replace('\'', "'\\''"))
     }
@@ -144,5 +154,6 @@ mod tests {
     fn cita_para_cada_shell() {
         assert_eq!(citar("it's", false), "'it'\\''s'");
         assert_eq!(citar("it's", true), "'it''s'");
+        assert_eq!(citar("a\u{2019}; calc; \u{2018}", true), "'a\u{2019}\u{2019}; calc; \u{2018}\u{2018}'");
     }
 }

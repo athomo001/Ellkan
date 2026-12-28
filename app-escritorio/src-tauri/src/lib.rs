@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 mod actualizador;
 #[cfg(windows)]
 mod canal_extension;
+mod hello;
 #[cfg(target_os = "linux")]
 mod linux;
 mod llavero;
@@ -864,6 +865,35 @@ fn ocultar_a_bandeja(ventana: tauri::WebviewWindow) {
 const AVISO: &str = "aviso";
 const AVISO_SEGUNDOS: u64 = 8;
 
+/// Windows: WebView2 arranca como un navegador completo (proceso de GPU,
+/// telemetría, actualizador de componentes, informes de fallos). Ellkan es una
+/// sola página local de formularios: sin GPU (dibuja por CPU dentro del
+/// proceso principal, un proceso menos) y sin tráfico de fondo hacia
+/// Microsoft. Van por la API y no por `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`,
+/// que WebView2 puede ignorar. TODAS las ventanas necesitan los mismos
+/// (WebView2 rechaza crear una segunda con argumentos distintos). Se repiten
+/// los `--disable-features` que Tauri pone por defecto, porque los reemplaza.
+/// `ELLKAN_WEBVIEW_GPU=1` deja la GPU activa por si en algún equipo se ve peor.
+/// En otros sistemas Tauri no usa estos argumentos.
+fn argumentos_webview() -> String {
+  let mut args = String::from(
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,SpareRendererForSitePerProcess,BackForwardCache \
+     --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-domain-reliability \
+     --disable-breakpad --disable-sync --no-pings",
+  );
+  if std::env::var_os("ELLKAN_WEBVIEW_GPU").is_none() {
+    args.push_str(" --disable-gpu --in-process-gpu");
+  }
+  // Puerto de depuración para la prueba de punta a punta (msedgedriver). Sólo
+  // existe en builds de depuración: en una Release abriría la bóveda a
+  // cualquier proceso local.
+  #[cfg(debug_assertions)]
+  if std::env::var_os("ELLKAN_E2E").is_some() {
+    args.push_str(" --remote-debugging-port=0");
+  }
+  args
+}
+
 /// Aviso en una ventanita sin bordes en la esquina de la pantalla (junto a
 /// la bandeja), que se va sola. `datos` lo lee `static/aviso.html` como
 /// `window.__AVISO__`: `{ "tipo": "bandeja" }`, `{ "tipo": "puerto", … }`.
@@ -889,7 +919,8 @@ pub(crate) fn mostrar_aviso(app: &tauri::AppHandle, datos: serde_json::Value) {
       .always_on_top(true)
       .skip_taskbar(true)
       .focused(false)
-      .shadow(true);
+      .shadow(true)
+      .additional_browser_args(&argumentos_webview());
     // Esquina inferior derecha del área útil (sin la barra de tareas).
     if let Ok(Some(monitor)) = app.primary_monitor() {
       let escala = monitor.scale_factor();
@@ -1241,15 +1272,16 @@ fn simular_bloqueo_de_pantalla() {}
 /// frontend usa el portapapeles del webview.
 #[cfg(windows)]
 #[tauri::command]
-fn copiar_secreto(ventana: tauri::WebviewWindow, texto: String) -> Result<(), String> {
+fn copiar_secreto(ventana: tauri::WebviewWindow, texto: String) -> Result<u32, String> {
   let texto = Zeroizing::new(texto);
   let hwnd = ventana.hwnd().map_err(|e| e.to_string())?;
-  sistema::copiar_sin_historial(hwnd, &texto)
+  sistema::copiar_sin_historial(hwnd, &texto)?;
+  Ok(sistema::secuencia_portapapeles())
 }
 
 #[cfg(not(windows))]
 #[tauri::command]
-fn copiar_secreto(texto: String) -> Result<(), String> {
+fn copiar_secreto(texto: String) -> Result<u32, String> {
   drop(Zeroizing::new(texto));
   Err("no soportado en esta plataforma".to_string())
 }
@@ -1257,7 +1289,11 @@ fn copiar_secreto(texto: String) -> Result<(), String> {
 /// Vacía el portapapeles: la auto-limpieza de lo que dejó `copiar_secreto`.
 #[cfg(windows)]
 #[tauri::command]
-fn vaciar_portapapeles(ventana: tauri::WebviewWindow) -> Result<(), String> {
+fn vaciar_portapapeles(ventana: tauri::WebviewWindow, secuencia: u32) -> Result<(), String> {
+  // Si algo se copió después, ya no es el secreto: no se pisa.
+  if sistema::secuencia_portapapeles() != secuencia {
+    return Ok(());
+  }
   let hwnd = ventana.hwnd().map_err(|e| e.to_string())?;
   sistema::vaciar_portapapeles(hwnd)
 }
@@ -1301,27 +1337,9 @@ pub fn run() {
     unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
   }
 
-  // Windows: WebView2 arranca como un navegador completo (proceso de GPU,
-  // telemetría, actualizador de componentes, informes de fallos). Ellkan es
-  // una sola página local de formularios: sin GPU (dibuja por CPU dentro del
-  // proceso principal, un proceso menos) y sin tráfico de fondo hacia
-  // Microsoft. La variable de entorno vale para todas las ventanas (la
-  // principal y el aviso): WebView2 rechaza crear una segunda ventana con
-  // argumentos distintos a la primera. Se repiten los `--disable-features`
-  // que Tauri pone por defecto, porque esta variable los reemplaza.
-  // `ELLKAN_WEBVIEW_GPU=1` deja la GPU activa por si en algún equipo se ve peor.
-  #[cfg(windows)]
-  if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
-    let mut args = String::from(
-      "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,SpareRendererForSitePerProcess,BackForwardCache \
-       --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-domain-reliability \
-       --disable-breakpad --disable-sync --no-pings",
-    );
-    if std::env::var_os("ELLKAN_WEBVIEW_GPU").is_none() {
-      args.push_str(" --disable-gpu --in-process-gpu");
-    }
-    // SAFETY: igual que arriba, todavía no hay otros hilos.
-    unsafe { std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args) };
+  let mut contexto = tauri::generate_context!();
+  for ventana in &mut contexto.config_mut().app.windows {
+    ventana.additional_browser_args = Some(argumentos_webview());
   }
 
   tauri::Builder::default()
@@ -1373,6 +1391,9 @@ pub fn run() {
       guardar_envoltura_llavero,
       recuperar_envoltura_llavero,
       eliminar_envoltura_llavero,
+      hello::hello_disponible,
+      hello::hello_firmar,
+      hello::hello_borrar,
       extension_estado,
       extension_instalar,
       extension_abrir_navegador,
@@ -1609,7 +1630,7 @@ pub fn run() {
 
       Ok(())
     })
-    .run(tauri::generate_context!())
+    .run(contexto)
     .expect("error while running tauri application");
 }
 

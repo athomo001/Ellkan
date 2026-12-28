@@ -78,7 +78,9 @@ pub struct PgOutboundEmailRepository {
     pub pool: sqlx::PgPool,
 }
 
-const MAX_INTENTOS: i32 = 5;
+/// Con la espera creciente (30 s, 1 min, 2 min… hasta 1 h) cubre unas 7 horas
+/// de SMTP caído.
+const MAX_INTENTOS: i32 = 14;
 
 impl OutboundEmailRepository for PgOutboundEmailRepository {
     async fn encolar(&self, recipient: &str, subject: &str, body: &str, html_body: Option<&str>) -> Result<Uuid, RepoError> {
@@ -95,9 +97,15 @@ impl OutboundEmailRepository for PgOutboundEmailRepository {
     }
 
     async fn estado_de(&self, id: Uuid) -> Result<Option<String>, RepoError> {
-        let fila = sqlx::query!(r#"select status from outbound_emails where id = $1"#, id)
-            .fetch_optional(&self.pool)
-            .await?;
+        // Sólo lo usa el envío de prueba: un primer intento fallido ya es la
+        // respuesta que busca, aunque el correo siga en cola para reintentar.
+        let fila = sqlx::query!(
+            r#"select case when status = 'pendiente' and attempts > 0 then 'fallido' else status end as "status!"
+               from outbound_emails where id = $1"#,
+            id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
         Ok(fila.map(|f| f.status))
     }
 
@@ -114,7 +122,7 @@ impl OutboundEmailRepository for PgOutboundEmailRepository {
     async fn tomar_pendientes(&self, limite: i64) -> Result<Vec<EmailPendiente>, RepoError> {
         let filas = sqlx::query!(
             r#"select id, recipient, subject, body, html_body from outbound_emails
-               where status = 'pendiente' order by created_at limit $1"#,
+               where status = 'pendiente' and next_attempt_at <= now() order by created_at limit $1"#,
             limite,
         )
         .fetch_all(&self.pool)
@@ -150,6 +158,7 @@ impl OutboundEmailRepository for PgOutboundEmailRepository {
     async fn marcar_intento_fallido(&self, id: Uuid) -> Result<(), RepoError> {
         sqlx::query!(
             r#"update outbound_emails set attempts = attempts + 1,
+               next_attempt_at = now() + make_interval(secs => least(30 * power(2, attempts), 3600)),
                status = case when attempts + 1 >= $2 then 'fallido' else status end
                where id = $1"#,
             id,

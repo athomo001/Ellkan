@@ -72,6 +72,18 @@ async fn main() -> anyhow::Result<()> {
                 let _ = aviso_tls.wait_for(|apagar| *apagar).await;
                 para_apagar.graceful_shutdown(Some(PLAZO_APAGADO));
             });
+            // El certificado renovado (certbot, ACME) se toma sin reiniciar.
+            let (recarga, cert, key) = (tls_config.clone(), cert.clone(), key.clone());
+            tokio::spawn(async move {
+                let mut intervalo = tokio::time::interval(Duration::from_secs(3600));
+                intervalo.tick().await; // el primero es inmediato
+                loop {
+                    intervalo.tick().await;
+                    if let Err(e) = recarga.reload_from_pem_file(&cert, &key).await {
+                        tracing::warn!(error = %e, "no se pudo recargar el certificado TLS; sigue el anterior");
+                    }
+                }
+            });
             axum_server::bind_rustls(addr, tls_config)
                 .handle(handle)
                 .serve(app.into_make_service_with_connect_info::<SocketAddr>())

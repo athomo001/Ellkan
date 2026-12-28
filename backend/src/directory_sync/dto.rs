@@ -26,6 +26,7 @@ pub struct ConfigResponse {
     pub max_deactivations_per_run: Option<i32>,
     pub last_auto_sync_error: Option<String>,
     pub group_sources: Vec<super::models::FuenteGrupos>,
+    pub ca_pem: Option<String>,
 }
 
 fn default_user_object_class() -> String {
@@ -73,6 +74,19 @@ pub struct ActualizarConfigRequest {
     /// spec/15 §6 (#54). Ausente = sin cambio; `[]` = la fuente de antes.
     #[serde(default)]
     pub group_sources: Option<Vec<super::models::FuenteGrupos>>,
+    /// Ausente = sin cambio; vacío = quitar.
+    #[serde(default)]
+    pub ca_pem: Option<String>,
+}
+
+/// `POST /admin/directory-sync/test`: el formulario sin guardar, y opcionalmente
+/// a quién buscar.
+#[derive(Debug, Deserialize)]
+pub struct ProbarRequest {
+    #[serde(flatten)]
+    pub config: ActualizarConfigRequest,
+    #[serde(default)]
+    pub login: Option<String>,
 }
 
 /// `POST /admin/directory-sync/apply?confirm_mass_deactivation=true` (§2.5).

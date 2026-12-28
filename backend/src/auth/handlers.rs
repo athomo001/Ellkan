@@ -224,6 +224,7 @@ pub async fn prelogin(State(state): State<AppState>, Json(req): Json<PreloginReq
 /// cuenta y `auth_key` equivocada responden el mismo 401.
 pub async fn key_material(
     State(state): State<AppState>,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     Json(req): Json<KeyMaterialRequest>,
 ) -> Result<Json<KeyMaterialResponse>, ApiError> {
     let auth_key = req
@@ -231,7 +232,13 @@ pub async fn key_material(
         .as_deref()
         .map(|v| validacion::b64_exacto(v, "auth_key_b64", validacion::LARGO_AUTH_KEY))
         .transpose()?;
-    if state.limitador_auth_key.check_key(&req.email.trim().to_lowercase()).is_err() {
+    // Por correo e IP: sólo por correo, cualquiera podía impedir que otro
+    // desbloquee. El tope por correo, más alto, sigue acotando a quien reparte
+    // los intentos entre muchas IP.
+    let correo = req.email.trim().to_lowercase();
+    let ip = peer.map(|p| p.0.0.ip().to_string()).unwrap_or_default();
+    if state.limitador_auth_key.check_key(&format!("{correo}|{ip}")).is_err() || state.limitador_auth_key_total.check_key(&correo).is_err()
+    {
         return Err(DomainError::RateLimited.into());
     }
     let id = super::identificador::identificar(&state.pool, &state.secrets_key, &req.email).await?;

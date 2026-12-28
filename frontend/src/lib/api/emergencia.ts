@@ -28,6 +28,7 @@ export interface AccesoEmergencia {
 	request_status: string | null;
 	/** Sólo para el contacto, y sólo con el acceso concedido. */
 	sealed_material_b64: string | null;
+	requiere_redesignar: boolean;
 	created_at: string;
 }
 

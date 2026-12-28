@@ -10,7 +10,8 @@ use crate::resources::repository::PgPermissionRepository;
 use crate::scim::repository::PgScimUserRepository;
 use crate::state::AppState;
 
-use super::dto::{ActualizarConfigRequest, ConfigResponse};
+use super::diagnostico::Diagnostico;
+use super::dto::{ActualizarConfigRequest, ConfigResponse, ProbarRequest};
 use super::models::{DirectorySyncConfig, ResultadoSync};
 use super::repository::PgDirectorySyncConfigRepository;
 use super::service::DirectorySyncService;
@@ -56,6 +57,7 @@ fn a_response(c: DirectorySyncConfig) -> ConfigResponse {
         max_deactivations_per_run: c.max_deactivations_per_run,
         last_auto_sync_error: c.last_auto_sync_error,
         group_sources: c.group_sources,
+        ca_pem: c.ca_pem,
     }
 }
 
@@ -64,12 +66,25 @@ pub async fn config(State(state): State<AppState>, _admin: AdminUser) -> Result<
     Ok(Json(a_response(c)))
 }
 
+pub async fn probar(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Json(req): Json<ProbarRequest>,
+) -> Result<Json<Diagnostico>, ApiError> {
+    Ok(Json(servicio(&state).probar(req).await?))
+}
+
 pub async fn actualizar_config(
     State(state): State<AppState>,
     admin: AdminUser,
     Json(req): Json<ActualizarConfigRequest>,
 ) -> Result<Json<ConfigResponse>, ApiError> {
     let servicio = servicio(&state);
+    servicio
+        .validar_cambios(req.ldap_url.as_deref(), req.bind_password.as_deref(), &req.attribute_mapping)
+        .await?;
+    // Primero la CA: si no es válida, no se guarda nada.
+    servicio.actualizar_ca(req.ca_pem).await?;
     if req.directory_unreachable_policy.is_some() || req.grace_seconds.is_some() || req.session_revalidate_seconds.is_some() {
         servicio
             .actualizar_verificacion(req.directory_unreachable_policy, req.grace_seconds, req.session_revalidate_seconds)

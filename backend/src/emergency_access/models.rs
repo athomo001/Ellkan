@@ -15,6 +15,19 @@ pub struct EmergencyAccess {
     pub created_at: OffsetDateTime,
 }
 
+/// Bytes de una privada X25519 (32) en una caja sellada (+48). Con nivel
+/// `view` es lo único admitido: la Ed25519 firma el login y permitiría entrar
+/// como el titular.
+pub const LARGO_SELLADO_SOLO_DESCIFRADO: usize = 80;
+
+impl EmergencyAccess {
+    /// `false` para designaciones `view` anteriores, que sellaron también la
+    /// Ed25519: su material no se entrega hasta que el titular designe de nuevo.
+    pub fn material_entregable(&self) -> bool {
+        self.access_level != "view" || self.sealed_material.len() == LARGO_SELLADO_SOLO_DESCIFRADO
+    }
+}
+
 /// Pendiente #131: la otra persona de una relación de emergencia.
 #[derive(Debug, Clone)]
 pub struct PersonaEmergencia {

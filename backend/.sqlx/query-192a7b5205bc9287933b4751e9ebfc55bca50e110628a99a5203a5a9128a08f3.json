@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into metadata_key_envelopes (metadata_key_id, user_id, sealed_private_key) values ($1, $2, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "192a7b5205bc9287933b4751e9ebfc55bca50e110628a99a5203a5a9128a08f3"
+}

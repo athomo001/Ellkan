@@ -6,6 +6,56 @@ Registro de cambios de Ellkan. Formato basado en [Keep a Changelog](https://keep
 
 ## [Sin publicar]
 
+### Windows
+
+- Los ajustes de memoria de la ventana (sin GPU, menos procesos, sin tráfico de fondo) ahora sí llegan a WebView2. Si algo se ve peor, `ELLKAN_WEBVIEW_GPU=1` vuelve a activar la GPU.
+
+### Instaladores de Windows y Linux
+
+- Linux se compila sobre Ubuntu 22.04: el AppImage vuelve a arrancar ahí (exigía una glibc más nueva).
+- Antes de publicar, el MSI, el `.deb`, el `.rpm` y el AppImage se instalan y arrancan en una máquina limpia.
+- El ZIP portable incluye la licencia y los avisos de terceros; los paquetes de Linux tienen descripción.
+- Las descargas llevan procedencia firmada (`gh attestation verify`).
+- Paquete MSIX sin firmar para Windows 11 (experimental), con su [manual de instalación](manual/instalacion.md). No se actualiza solo.
+
+### Correcciones de la revisión general
+
+**Antes de actualizar:**
+
+- La extensión se bloquea según tu preferencia (15 minutos por defecto) y pide autorización una vez para hablar con la app.
+- El desbloqueo rápido del escritorio hay que activarlo de nuevo. Ahora pide Windows Hello de verdad; en Linux y macOS queda apagado.
+- Los contactos de emergencia «solo lectura» hay que designarlos de nuevo.
+- El alta automática por SSO exige `email_verified` (Entra ID no lo envía por defecto).
+- Revisa los grupos armados a mano: miembros que entraron por un grupo del mismo nombre en el proveedor de identidad siguen dentro.
+
+**Seguridad**
+
+- La extensión ya no autorrellena la semilla TOTP, sino el código.
+- Un contacto de emergencia «solo lectura» ya no recibe la clave de firma.
+- SSO, SCIM y el directorio ya no adoptan grupos manuales por nombre.
+- `/sync` deja de entregar recursos revocados y el escritorio borra su copia.
+- Cambiar la frase o recuperar la cuenta borra las passkeys.
+- El canal entre la extensión y la app requiere emparejamiento.
+- Límites nuevos para códigos de dispositivo, desbloqueo, TOTP y enlaces externos.
+- Directorio: la contraseña guardada no se envía a otro servidor, cada operación LDAP tiene plazo y el identificador no se cambia con cuentas ya sincronizadas.
+- La firma de actualizaciones queda fuera del paso de compilación, y la publicación espera a las pruebas.
+- Dependencias con avisos actualizadas (`lettre`, `serde_json`, `vite`, `cross-spawn`).
+
+**Errores**
+
+- Restaurar un backup exige una base vacía y falla si algo sale mal; un backup fallido ya no borra el anterior.
+- Editar un SSH desde la extensión ya no borra la clave privada.
+- La barra «guardar contraseña» avisa cuando no puede guardar.
+- Purgar a quien creó un enlace externo ya no falla.
+- Los correos se reintentan durante horas y la auditoría no se descarta bajo carga.
+
+### Directorio (LDAP / Active Directory) más fácil de configurar
+
+- **Tipo de directorio** (Active Directory, OpenLDAP u otro): al elegirlo se rellenan la clase de usuario, el filtro y los atributos.
+- **Probar conexión y probar un usuario** con lo que está en el formulario, sin guardar: muestra en qué paso falla (red, cifrado, cuenta, base, personas). La contraseña guardada sólo se envía al servidor para el que se guardó.
+- **Certificado de una CA interna:** se carga desde la pantalla y se suma a las del sistema; ya no hace falta desactivar la verificación TLS.
+- **Active Directory:** `objectGUID` (binario) sirve como identificador; antes la sincronización no lo podía leer.
+
 ### Seguridad y privacidad
 
 - **Se podía entrar sin clave a cuentas SSO, SCIM o LDAP recién creadas (ELK-01, crítico):** las cuentas creadas por SSO, SCIM o LDAP que todavía no habían configurado sus claves tenían una clave de relleno con la que se podía armar una firma válida sin conocer ninguna clave privada, y entrar a la cuenta. El login, la verificación por firma de la app de escritorio y la consulta de estado de cuenta ahora usan la verificación estricta de Ed25519, que rechaza esas claves y firmas. Test de regresión con la firma forjada.

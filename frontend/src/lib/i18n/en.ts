@@ -42,9 +42,9 @@ const en: Diccionario = {
 		errorVerificarDispositivo: 'Could not verify the device.',
 		errorPasskey: 'Could not sign in with the passkey.',
 		errorDesbloqueoLocal: 'Could not unlock.',
-		desbloquearConLlavero: 'Unlock with Windows Hello / OS keyring',
+		desbloquearConLlavero: 'Unlock with Windows Hello',
 		oUsaPassphrase: 'or enter your passphrase:',
-		errorLlaveroNoDisponible: "The system keyring doesn't have the key — enter your passphrase.",
+		errorLlaveroNoDisponible: 'Windows Hello verification failed — enter your passphrase.',
 		tokenSeguridadHint: 'You should recognize this color and word on this device:',
 		olvidasteTuPassphrase: 'Forgot your passphrase?',
 		volverAlLogin: '← Back to sign in',
@@ -178,6 +178,13 @@ const en: Diccionario = {
 		cambiarTema: 'Change theme',
 		colapsarNav: 'Collapse menu',
 		expandirNav: 'Expand menu'
+	},
+	emparejar: {
+		titulo: 'Connect an extension',
+		texto: 'A program wants to see your vault through the browser extension. Allow it only if you just asked for it and the code matches the one the extension shows.',
+		codigo: 'Code: {codigo}',
+		permitir: 'Allow',
+		rechazar: 'Deny'
 	},
 	lockOverlay: {
 		sinConexion:
@@ -535,9 +542,10 @@ const en: Diccionario = {
 		desbloqueoTitulo: 'Quick unlock (this device)',
 		desbloqueoHint:
 			'A local TOTP code replaces your passphrase when signing in on this device — never sent to the server, independent from the login second factor. Revoking it here deletes the local code; it does not affect other devices.',
-		llaveroTitulo: 'System keyring (Windows Hello / biometrics)',
+		llaveroTitulo: 'Windows Hello',
 		llaveroHint:
-			"The app stores a wrapping key in Windows' native credential store (or your Linux keyring) — never your passphrase or private key in the clear. Disabling it here removes it only from this device.",
+			'The app stores your passphrase encrypted with a key that only Windows Hello can recreate: each time it asks for your fingerprint, face or PIN. Disabling it here removes it only from this device.',
+		llaveroNoDisponible: 'Windows Hello is not available on this computer. Set it up in Windows to turn this unlock on.',
 		activoEnDispositivo: 'Active on this device.',
 		desactivar: 'Disable',
 		activarEnDispositivo: 'Activate on this device',
@@ -589,6 +597,8 @@ const en: Diccionario = {
 		cerrar: 'Close Ellkan'
 	},
 	settingsEmergency: {
+		requiereRedesignar: 'This designation shares more keys than needed and was disabled: revoke it and designate the person again.',
+		requiereRedesignarContacto: 'Disabled until the account owner designates you again.',
 		navTitulo: 'Emergency access',
 		titulo: 'Emergency access',
 		intro: 'Choose trusted people on this instance who can request access to your account if you ever cannot sign in. If they request access and you do not respond within the waiting period, it is granted automatically; until then you can reject it.',
@@ -651,6 +661,9 @@ const en: Diccionario = {
 		terminos: 'Terms'
 	},
 	sso: {
+		passphraseActual: 'Passphrase',
+		desvincular: 'Unlink',
+		desvinculado: 'Link removed.',
 		titulo: 'Organization sign-in',
 		cargando: 'Checking with your organization…',
 		errorGenerico: 'Signing in with your organization could not be completed.',
@@ -836,7 +849,7 @@ const en: Diccionario = {
 		capacidadesTitulo: 'This desktop’s compatibility',
 		capBandeja: 'System tray icon',
 		capAtajo: 'Global keyboard shortcut',
-		capLlavero: 'System keyring (unlock without password)',
+		capLlavero: 'System keyring (local unlock code)',
 		capTerminal: 'Terminal for "Connect"',
 		capacidadesHint: 'What is not available does not break: it falls back (e.g. without a tray the window minimizes instead of hiding; on Wayland without the shortcuts portal, the global shortcut is unavailable).',
 		actualizacionesTitulo: 'Updates',
@@ -1329,6 +1342,28 @@ const en: Diccionario = {
 			tokenGenerado: 'Token generated — copy it now, it will not be shown again:'
 		},
 		directorySync: {
+			tipo: 'Directory type',
+			tipos: { ad: 'Active Directory', openldap: 'OpenLDAP', otro: 'Other' },
+			tipoAviso: 'A sync already ran: changing the type changes the external ID attribute and existing accounts would no longer be recognized.',
+			ca: 'Internal CA certificate (optional)',
+			caHint: 'Only if the directory uses a certificate from your own CA (PEM file).',
+			caCargada: 'CA loaded. It is added to the system ones.',
+			caQuitar: 'Remove CA',
+			avanzado: 'Advanced',
+			probar: 'Test connection',
+			probarUsuario: 'Test a user (username or email)',
+			buscar: 'Search',
+			pasos: { network: 'Network', tls: 'Encryption', bind: 'Service account', base: 'User base', users: 'People', user: 'User' },
+			ayudas: {
+				network: 'The server is unreachable: check the name, port and firewall.',
+				tls: 'Could not encrypt: check the certificate; if it comes from your own CA, load it above.',
+				bind: 'The directory rejected the account: check the DN and password.',
+				base: 'The base does not exist or the account cannot see it.',
+				users: 'No people found: check the base, object class and filter.',
+				user: 'Did not find exactly one person with that username.'
+			},
+			deshabilitado: 'The account is disabled, expired or locked: it could not sign in.',
+			sinAtributos: 'Missing email or external ID: check the attribute mapping.',
 			fuentesHint:
 				'Group sources (optional): several at once, e.g. AD groups, department and OU. Each group is tied to the directory object: if it is renamed there, the same group is renamed here. Whoever joins a group that already shares passwords stays pending until a group manager opens Ellkan. With no sources, the attribute above is used.',
 			fuente: 'Source',

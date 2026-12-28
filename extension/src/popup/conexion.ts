@@ -39,6 +39,16 @@ function seguroParaComando(valor: string, patron: RegExp): boolean {
 	return patron.test(valor) && !valor.startsWith('-');
 }
 
+/** `true` si el servidor va por `http://` fuera de este mismo equipo. */
+export function esHttpInseguro(serverUrl: string): boolean {
+	try {
+		const url = new URL(serverUrl);
+		return url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+	} catch {
+		return false;
+	}
+}
+
 /** `null` si el tipo de recurso no tiene un comando de conexión asociado
  * (ej. `login-password`, que en cambio se muestra como link clickable). */
 export function comandoDeConexion(resourceTypeSlug: string, usuario: string, uri: string): string | null {

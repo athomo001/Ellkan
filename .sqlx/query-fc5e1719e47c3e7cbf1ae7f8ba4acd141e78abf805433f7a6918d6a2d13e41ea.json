@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            update resources\n            set metadata_ciphertext = $1, metadata_nonce = $2, metadata_key_id = $3\n            where id = $4 and metadata_key_id = $5 and deleted_at is null\n              and exists (select 1 from metadata_keys k where k.id = $3 and k.expired_at is null and k.deleted_at is null)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Bytea",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fc5e1719e47c3e7cbf1ae7f8ba4acd141e78abf805433f7a6918d6a2d13e41ea"
+}

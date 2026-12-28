@@ -30,6 +30,14 @@ pub mod state;
 /// al mismo backend local, spec/13 §4) y corre las migraciones SQLite del
 /// subconjunto de módulos de escritorio ya migrados.
 pub async fn bootstrap_sqlite(datadir: &Path) -> anyhow::Result<SqlitePool> {
+    // Sólo el dueño entra a la carpeta: cubre la base, su WAL y las copias, que
+    // SQLite crea con los permisos por defecto. En Windows ya lo hace el ACL del
+    // perfil.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(datadir, std::fs::Permissions::from_mode(0o700))?;
+    }
     let db_path = datadir.join("ellkan.db");
     let opciones = SqliteConnectOptions::new().filename(&db_path).create_if_missing(true);
 

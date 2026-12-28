@@ -253,10 +253,10 @@ pub async fn eliminar(State(state): State<AppState>, _auth: ScimAuth, Path(id): 
         return error(StatusCode::NOT_FOUND, "grupo inexistente");
     };
     quitar(&state, id, &miembros).await;
-    let _ = sqlx::query("update groups set deleted_at = now() where id = $1")
-        .bind(id)
-        .execute(&state.pool)
-        .await;
+    if let Err(e) = state.grupos.eliminar(id).await {
+        tracing::error!(error = %e, "SCIM: no se pudo borrar el grupo");
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "no se pudo borrar el grupo");
+    }
     auditar(&state, id, "eliminar");
     StatusCode::NO_CONTENT.into_response()
 }

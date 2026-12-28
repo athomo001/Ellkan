@@ -122,9 +122,29 @@ export async function appEscritorioDisponible(): Promise<boolean> {
  * está bloqueada, y nunca manda un secreto en ese estado.
  */
 export async function pedirBoveda<T>(op: 'estado' | 'listar' | 'secreto' | 'abrir_app', args?: Record<string, unknown>): Promise<T> {
-	const r = await enviar({ tipo: 'boveda', op, args: args ?? null });
+	const token = await tokenDeEmparejamiento();
+	const r = await enviar({ tipo: 'boveda', op, args: { ...args, token } });
 	if (r.error) throw new Error(mensajeDeError(r.error));
+	if ((r.resultado as { sin_emparejar?: boolean } | undefined)?.sin_emparejar) {
+		// La app muestra el mismo código para que el usuario lo confirme.
+		await enviar({ tipo: 'boveda', op: 'emparejar', args: { token } });
+		const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+		const codigo = Array.from(new Uint8Array(hash).slice(0, 3), (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+		throw new Error(`Autoriza esta extensión en la app de escritorio de Ellkan (código ${codigo}) y vuelve a intentar.`);
+	}
 	return r.resultado as T;
+}
+
+const CLAVE_TOKEN = 'ellkan.token_app';
+
+/** Token propio de esta extensión ante la app de escritorio; sobrevive al
+ * cierre del navegador para emparejar una sola vez. */
+async function tokenDeEmparejamiento(): Promise<string> {
+	const guardado = (await BrowserApi.storageLocalGet<Record<string, string>>(CLAVE_TOKEN))[CLAVE_TOKEN];
+	if (guardado) return guardado;
+	const nuevo = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join('');
+	await BrowserApi.storageLocalSet({ [CLAVE_TOKEN]: nuevo });
+	return nuevo;
 }
 
 /** `fetch` que entiende `URL_APP_ESCRITORIO`. */

@@ -179,7 +179,9 @@ function Copiar-Binarios-Y-Zip {
     $ArchivosZip = @(
         (Join-Path $DirDestino "ellkan-desktop.exe"),
         (Join-Path $DirDestino "ellkan_askpass.exe"),
-        (Join-Path $DirDestino "ellkan_nm_host.exe")
+        (Join-Path $DirDestino "ellkan_nm_host.exe"),
+        (Join-Path $DirRaiz "LICENSE"),
+        (Join-Path $DirRaiz "THIRD-PARTY-NOTICES.md")
     ) | Where-Object { Test-Path $_ }
     # El antivirus (o una app abierta desde esta carpeta) puede tener el .exe
     # recién copiado bloqueado unos segundos: se reintenta antes de rendirse.

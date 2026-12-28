@@ -28,10 +28,11 @@ static PENDIENTES: Mutex<Option<HashMap<u64, tokio::sync::oneshot::Sender<Value>
 
 const ESPERA: Duration = Duration::from_secs(20);
 
-/// Lo que puede pedir cada origen. La extensión: estado, lista sin secretos
-/// y el secreto de un recurso. La terminal (#65, CLI y agente SSH): buscar
+/// Lo que puede pedir cada origen. La extensión: estado, lista sin secretos,
+/// el secreto de un recurso y emparejarse (la ventana exige el token de un
+/// cliente confirmado para listar o revelar). La terminal (#65, CLI y agente SSH): buscar
 /// por nombre, un secreto, las claves SSH y la credencial de git de un host.
-const OPERACIONES_EXTENSION: &[&str] = &["estado", "listar", "secreto"];
+const OPERACIONES_EXTENSION: &[&str] = &["estado", "listar", "secreto", "emparejar"];
 const OPERACIONES_TERMINAL: &[&str] = &["estado", "buscar", "secreto", "ssh_claves", "credencial_git"];
 
 pub fn fijar_app(app: AppHandle) {
@@ -77,7 +78,18 @@ pub async fn atender_desde(origen: &str, op: &str, args: Value) -> Result<Value,
     return Err(format!("no se pudo avisar a la ventana: {e}"));
   }
   match tokio::time::timeout(ESPERA, rx).await {
-    Ok(Ok(v)) => Ok(v),
+    Ok(Ok(v)) => {
+      // Hay una confirmación de emparejamiento esperando: la ventana al frente.
+      if op == "emparejar"
+        && v.get("mostrar").and_then(Value::as_bool) == Some(true)
+        && let Some(ventana) = app.get_webview_window("main")
+      {
+        let _ = ventana.show();
+        let _ = ventana.unminimize();
+        let _ = ventana.set_focus();
+      }
+      Ok(v)
+    }
     _ => {
       quitar(id);
       Err("la app no respondió".into())

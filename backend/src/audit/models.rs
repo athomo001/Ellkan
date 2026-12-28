@@ -30,6 +30,8 @@ pub enum AuditEventType {
     GroupMemberAdded,
     GroupMemberRemoved,
     GroupManagerChanged,
+    /// Un grupo cambió de padre (cambia qué managers tienen autoridad sobre él).
+    GroupMoved,
     ResourceCreated,
     /// F-07: edición de un recurso ya creado — nunca contiene metadata/secreto,
     /// sólo cuántos destinatarios se re-sellaron.
@@ -196,6 +198,7 @@ impl AuditEventType {
             AuditEventType::GroupMemberAdded => "group.member_added",
             AuditEventType::GroupMemberRemoved => "group.member_removed",
             AuditEventType::GroupManagerChanged => "group.manager_changed",
+            AuditEventType::GroupMoved => "group.moved",
             AuditEventType::ResourceCreated => "resource.created",
             AuditEventType::ResourceUpdated => "resource.updated",
             AuditEventType::ResourceDeleted => "resource.deleted",
@@ -308,6 +311,7 @@ impl AuditEventType {
             "group.member_added" => AuditEventType::GroupMemberAdded,
             "group.member_removed" => AuditEventType::GroupMemberRemoved,
             "group.manager_changed" => AuditEventType::GroupManagerChanged,
+            "group.moved" => AuditEventType::GroupMoved,
             "resource.created" => AuditEventType::ResourceCreated,
             "resource.updated" => AuditEventType::ResourceUpdated,
             "resource.deleted" => AuditEventType::ResourceDeleted,
@@ -447,9 +451,9 @@ impl EventoAuditoria {
 pub struct AuditLogEntry {
     pub id: Uuid,
     pub actor_user_id: Option<Uuid>,
-    /// Email del actor al momento de leer el log — no se guarda una copia en
-    /// `audit_log_entries` (se resuelve por join en cada lectura), así que
-    /// puede quedar `None` si el usuario ya fue purgado del todo.
+    /// Email del actor copiado en la entrada (sobrevive a la purga); las
+    /// entradas anteriores a esa copia lo resuelven por join y quedan en
+    /// `None` si el usuario fue purgado.
     pub actor_email: Option<String>,
     pub event_type: String,
     pub subject_type: Option<String>,

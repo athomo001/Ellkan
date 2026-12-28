@@ -10,7 +10,9 @@ use crate::b64;
 use crate::error::{ApiError, DomainError};
 use crate::state::AppState;
 
-use super::dto::{ActualizarMfaPolicyRequest, ConfirmarTotpRequest, MfaPolicyResponse, SetupTotpResponse, VerificarMfaRequest};
+use super::dto::{
+    ActualizarMfaPolicyRequest, ConfirmarTotpRequest, MfaPolicyResponse, SetupTotpRequest, SetupTotpResponse, VerificarMfaRequest,
+};
 use super::models::MfaPolicy;
 use super::repository::{PgMfaChallengeRepository, PgMfaPolicyRepository, PgTotpCredentialRepository};
 use super::service::MfaService;
@@ -79,9 +81,19 @@ fn otpauth_uri(secreto_base32: &str) -> String {
 /// sesión todavía no demostró el segundo factor que ya existe.
 const PROPOSITOS_SETUP_TOTP: &[PropositoSesion] = &[PropositoSesion::Completa, PropositoSesion::MfaConfigurar];
 
-pub async fn setup_totp(State(state): State<AppState>, sesion: SesionValida) -> Result<Json<SetupTotpResponse>, ApiError> {
+pub async fn setup_totp(
+    State(state): State<AppState>,
+    sesion: SesionValida,
+    cuerpo: axum::body::Bytes,
+) -> Result<Json<SetupTotpResponse>, ApiError> {
     sesion.exigir(PROPOSITOS_SETUP_TOTP)?;
-    let secreto = servicio(&state).iniciar_setup_totp(sesion.user_id, sesion.proposito).await?;
+    let req: SetupTotpRequest = if cuerpo.is_empty() {
+        SetupTotpRequest::default()
+    } else {
+        serde_json::from_slice(&cuerpo).map_err(|_| DomainError::ValidacionInvalida("cuerpo inválido".into()))?
+    };
+    let codigo_actual = req.current_code.as_deref().map(parsear_codigo).transpose()?;
+    let secreto = servicio(&state).iniciar_setup_totp(sesion.user_id, sesion.proposito, codigo_actual).await?;
     let secret_base32 = codificar_secreto_base32(&secreto);
     let otpauth_uri = otpauth_uri(&secret_base32);
     Ok(Json(SetupTotpResponse { secret_base32, otpauth_uri }))

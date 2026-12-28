@@ -351,3 +351,109 @@ async fn ciclo_de_grupos_scim() {
     let resp = entorno.cliente.get(format!("{url}/{}", manual.0)).bearer_auth(&token).send().await.unwrap();
     assert_eq!(resp.status(), 404);
 }
+
+/// Un grupo del proveedor con el nombre de uno armado a mano no lo adopta.
+#[tokio::test]
+async fn no_adopta_un_grupo_manual_con_el_mismo_nombre() {
+    use ellkan_backend::groups::repository::{GroupRepository, PgGroupRepository};
+
+    let entorno = common::levantar().await;
+    let manual: uuid::Uuid = sqlx::query_scalar("insert into groups (name) values ('Finanzas') returning id")
+        .fetch_one(&entorno.pool)
+        .await
+        .unwrap();
+    let grupos = PgGroupRepository { pool: entorno.pool.clone() };
+    let externo = grupos.resolver_vinculado("scim", "ext-1", "Finanzas").await.unwrap();
+    assert_ne!(externo, manual);
+    assert_eq!(grupos.resolver_vinculado("oidc", "finanzas", "Finanzas").await.unwrap(), externo);
+}
+
+#[tokio::test]
+async fn un_grupo_borrado_no_deja_managers() {
+    use ellkan_backend::groups::repository::{GroupRepository, PgGroupRepository};
+
+    let entorno = common::levantar().await;
+    let usuario = common::registrar(&entorno, "manager@test.ellkan").await;
+    let grupo: uuid::Uuid = sqlx::query_scalar("insert into groups (name) values ('Viejo') returning id")
+        .fetch_one(&entorno.pool)
+        .await
+        .unwrap();
+    sqlx::query("insert into group_members (group_id, user_id, is_admin) values ($1, $2, true)")
+        .bind(grupo)
+        .bind(usuario.user_id)
+        .execute(&entorno.pool)
+        .await
+        .unwrap();
+    PgGroupRepository { pool: entorno.pool.clone() }.eliminar(grupo).await.unwrap();
+    let managers: i64 = sqlx::query_scalar("select count(*) from group_members where is_admin and user_id = $1")
+        .bind(usuario.user_id)
+        .fetch_one(&entorno.pool)
+        .await
+        .unwrap();
+    assert_eq!(managers, 0);
+}
+
+/// Formas en que Entra/Okta dan de baja: filtro por userName, `"False"` como
+/// texto, `PUT` y `DELETE`.
+#[tokio::test]
+async fn las_bajas_se_aplican_en_los_formatos_de_los_proveedores() {
+    let entorno = common::levantar().await;
+    let admin = common::registrar(&entorno, "admin@test.ellkan").await;
+    common::promover_admin(&entorno.pool, admin.user_id).await;
+    let token = crear_token_scim(&entorno, common::login(&entorno, &admin).await).await;
+    let base = format!("{}/scim/v2/Users", entorno.base);
+    let creado: Value = entorno
+        .cliente
+        .post(&base)
+        .bearer_auth(&token)
+        .json(&json!({ "externalId": "okta-9", "userName": "baja@test.ellkan", "emails": [{ "value": "baja@test.ellkan" }] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let url = format!("{base}/{}", creado["id"].as_str().unwrap());
+
+    let lista: Value = entorno
+        .cliente
+        .get(&base)
+        .query(&[("filter", r#"userName eq "baja@test.ellkan""#)])
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(lista["totalResults"], 1);
+
+    let patch = json!({ "Operations": [{ "op": "Replace", "path": "active", "value": "False" }] });
+    let resp: Value = entorno
+        .cliente
+        .patch(&url)
+        .bearer_auth(&token)
+        .json(&patch)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resp["active"], false);
+    let resp: Value = entorno
+        .cliente
+        .put(&url)
+        .bearer_auth(&token)
+        .json(&json!({ "active": true }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resp["active"], true);
+    assert_eq!(entorno.cliente.delete(&url).bearer_auth(&token).send().await.unwrap().status(), 204);
+    let resp: Value = entorno.cliente.get(&url).bearer_auth(&token).send().await.unwrap().json().await.unwrap();
+    assert_eq!(resp["active"], false);
+}

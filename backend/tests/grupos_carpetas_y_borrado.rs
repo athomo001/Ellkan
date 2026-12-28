@@ -702,9 +702,10 @@ async fn dos_managers_quitandose_mutuamente_en_simultaneo_nunca_deja_miembros_si
     let status_alice = resp_alice.unwrap().status();
 
     let exitos = [status_bob, status_alice].iter().filter(|s| **s == 200).count();
-    let rechazos = [status_bob, status_alice].iter().filter(|s| **s == 409).count();
+    // La que pierde recibe 409, o 403 si llega cuando ya no es manager.
+    let rechazos = [status_bob, status_alice].iter().filter(|s| **s == 409 || **s == 403).count();
     assert_eq!(exitos, 1, "exactamente una de las dos bajas concurrentes debería aplicarse");
-    assert_eq!(rechazos, 1, "la otra debería rechazarse (GROUP_SOLE_MANAGER) por dejar al grupo sin manager");
+    assert_eq!(rechazos, 1, "la otra debería rechazarse");
 
     // El grupo nunca se quedó sin manager: queda exactamente uno de los dos.
     let resp = entorno

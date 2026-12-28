@@ -52,12 +52,9 @@ where
         // H-29 (auditoría 2026-08-12): check-y-alta atómicos (lock de fila)
         // — antes, dos altas concurrentes podían ambas ver "menos de 2
         // activas" y terminar con 3+, corrompiendo el tope de la regla.
-        let Some(clave) = self.claves.crear_si_no_excede(id, public_key_x25519, fingerprint, 2).await? else {
+        let Some(clave) = self.claves.crear_si_no_excede(id, public_key_x25519, fingerprint, 2, &destinatarios).await? else {
             return Err(DomainError::Conflict);
         };
-        for (user_id, sealed) in destinatarios {
-            self.envelopes.insertar(clave.id, user_id, &sealed).await?;
-        }
 
         let _ = self.eventos.send(DomainEvent::Auditoria(
             EventoAuditoria::nuevo(AuditEventType::MetadataKeyCreated, Some(actor_id)).con_sujeto("metadata_key", clave.id),
@@ -141,15 +138,13 @@ where
         // `iniciar_rotacion` concurrentes podían ambas ver "1 activa" y
         // crear su propia entrante, terminando con 3+ claves activas y
         // corrompiendo `estado_rotacion()`.
-        let Some((saliente, entrante, _total_pendiente)) =
-            self.claves.iniciar_rotacion_atomico(id_entrante, public_key_x25519, fingerprint).await?
+        let Some((saliente, entrante, _total_pendiente)) = self
+            .claves
+            .iniciar_rotacion_atomico(id_entrante, public_key_x25519, fingerprint, &destinatarios)
+            .await?
         else {
             return Err(DomainError::Conflict);
         };
-
-        for (user_id, sealed) in destinatarios {
-            self.envelopes.insertar(entrante.id, user_id, &sealed).await?;
-        }
 
         // Publicado después de confirmar en la base — un consumidor lento o
         // caído nunca invalida la rotación ya iniciada.
