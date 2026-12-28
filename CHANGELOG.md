@@ -6,6 +6,10 @@ Registro de cambios de Ellkan. Formato basado en [Keep a Changelog](https://keep
 
 ## [Sin publicar]
 
+### Windows
+
+- Los ajustes de memoria de la ventana (sin GPU, menos procesos, sin tráfico de fondo) ahora sí llegan a WebView2. Si algo se ve peor, `ELLKAN_WEBVIEW_GPU=1` vuelve a activar la GPU.
+
 ### Instaladores de Windows y Linux
 
 - Linux se compila sobre Ubuntu 22.04: el AppImage vuelve a arrancar ahí (exigía una glibc más nueva).

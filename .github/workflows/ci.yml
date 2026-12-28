@@ -163,10 +163,6 @@ jobs:
   # desbloquear (`app-escritorio/e2e/escritorio.e2e.mjs`).
   e2e-escritorio:
     name: App de escritorio (e2e, ${{ matrix.so }})
-    # La de Windows nunca pasó en la máquina de GitHub (msedgedriver no logra
-    # conectarse al WebView2): informa pero no frena la Release, que ya instala y
-    # arranca el MSI por su cuenta. Quitar cuando pase.
-    continue-on-error: ${{ matrix.so == 'windows' }}
     strategy:
       fail-fast: false
       matrix:
