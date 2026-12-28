@@ -225,7 +225,7 @@ async function abrir() {
 	const prefs = { 'extensions.webextensions.uuids': JSON.stringify({ [GECKO_ID]: uuid }) };
 	sesion = (
 		await wd('POST', '/session', {
-			capabilities: { alwaysMatch: { browserName: 'firefox', 'moz:firefoxOptions': { args: ['-headless', '-width=1200', '-height=900'], prefs } } }
+			capabilities: { alwaysMatch: { browserName: 'firefox', 'moz:firefoxOptions': { args: ['-headless'], prefs } } }
 		})
 	).sessionId;
 	await wd('POST', s('/moz/addon/install'), { path: EXTENSION, temporary: true });
