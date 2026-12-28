@@ -163,10 +163,6 @@ jobs:
   # desbloquear (`app-escritorio/e2e/escritorio.e2e.mjs`).
   e2e-escritorio:
     name: App de escritorio (e2e, ${{ matrix.so }})
-    # La de Windows nunca pasó en la máquina de GitHub (msedgedriver no logra
-    # conectarse al WebView2): informa pero no frena la Release, que ya instala y
-    # arranca el MSI por su cuenta. Quitar cuando pase.
-    continue-on-error: ${{ matrix.so == 'windows' }}
     strategy:
       fail-fast: false
       matrix:
@@ -255,6 +251,7 @@ jobs:
         run: |
           $env:APPDATA = "$env:RUNNER_TEMP\e2e-datos"
           $env:ELLKAN_CONFIG_DIR = "$env:RUNNER_TEMP\e2e-config"
+          $env:ELLKAN_E2E = '1'
           New-Item -ItemType Directory -Force $env:APPDATA, $env:ELLKAN_CONFIG_DIR | Out-Null
           $driver = Start-Process tauri-driver -ArgumentList '--native-driver', "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" -PassThru -NoNewWindow
           Start-Sleep 3
